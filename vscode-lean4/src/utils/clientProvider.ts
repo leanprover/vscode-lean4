@@ -1,14 +1,19 @@
 import { LeanFileProgressProcessingInfo, ServerStoppedReason } from '@leanprover/infoview-api'
 import { Disposable, EventEmitter, OutputChannel, commands } from 'vscode'
+// lean4monaco: Precondition checks (and leanInstaller's raw script imports) are not used in the browser.
+/*
 import { SetupDiagnostics, checkAll } from '../diagnostics/setupDiagnostics'
 import { PreconditionCheckResult, SetupNotificationOptions } from '../diagnostics/setupNotifs'
+*/
 import { FoldingRangesProvidedEvent, LeanClient } from '../leanclient'
 import { LeanPublishDiagnosticsParams } from './converters'
 import { ExtUri, FileUri } from './exturi'
 import { lean } from './leanEditorProvider'
 import { displayNotification, displayNotificationWithOptionalInput } from './notifs'
 import { findLeanProjectRootInfo, willUseLakeServer } from './projectInfo'
+import { BaseLanguageClient, LanguageClientOptions } from 'vscode-languageclient/node'
 
+/*
 async function checkLean4ProjectPreconditions(
     channel: OutputChannel,
     context: string,
@@ -32,6 +37,7 @@ async function checkLean4ProjectPreconditions(
         },
     )
 }
+*/
 
 // This class ensures we have one LeanClient per folder.
 export class LeanClientProvider implements Disposable {
@@ -57,7 +63,10 @@ export class LeanClientProvider implements Disposable {
     private clientStoppedEmitter = new EventEmitter<[LeanClient, boolean, ServerStoppedReason]>()
     clientStopped = this.clientStoppedEmitter.event
 
-    constructor(outputChannel: OutputChannel) {
+    constructor(
+        outputChannel: OutputChannel,
+        private setupClient: (clientOptions: LanguageClientOptions) => Promise<BaseLanguageClient>,
+    ) {
         this.outputChannel = outputChannel
 
         lean.visibleLeanEditors.forEach(e => this.ensureClient(e.documentExtUri))
@@ -229,7 +238,8 @@ export class LeanClientProvider implements Disposable {
             return [false, undefined]
         }
         this.pending.set(key, true)
-
+        // lean4monaco: The precondition checks require a file system or executables, which we don't have in the browser.
+        /*
         const preconditionCheckResult = await checkLean4ProjectPreconditions(
             this.outputChannel,
             'Client Startup',
@@ -239,8 +249,9 @@ export class LeanClientProvider implements Disposable {
             this.pending.delete(key)
             return [false, undefined]
         }
+        */
 
-        client = await LeanClient.init(folderUri, this.outputChannel)
+        client = await LeanClient.init(folderUri, this.outputChannel, this.setupClient)
         this.subscriptions.push(client)
         this.clients.set(key, client)
         if (folderUri.scheme === 'file') {
