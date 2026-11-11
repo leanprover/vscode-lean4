@@ -30,16 +30,16 @@ export interface InteractiveTextComponentProps<T> {
     fmt: TaggedText<T>
 }
 
-export interface InteractiveTagProps<T, U> extends InteractiveTextComponentProps<U> {
+export interface InteractiveTagProps<T, U = T> extends InteractiveTextComponentProps<U> {
     tag: T
 }
 
-export interface InteractiveTaggedTextProps<T, U> extends InteractiveTextComponentProps<U> {
-    InnerTagUi: (_: InteractiveTagProps<T, U>) => JSX.Element
+export interface InteractiveTaggedTextProps<T> extends InteractiveTextComponentProps<T> {
+    InnerTagUi: (_: InteractiveTagProps<T>) => JSX.Element
 }
 
 // See https://github.com/leanprover/vscode-lean4/pull/500#discussion_r1681001815 for why `any` is used.
-function InteractiveTaggedText__({ fmt, InnerTagUi }: InteractiveTaggedTextProps<any, any>) {
+function InteractiveTaggedText__({ fmt, InnerTagUi }: InteractiveTaggedTextProps<any>) {
     if ('text' in fmt) return <>{fmt.text}</>
     else if ('append' in fmt)
         return (
@@ -59,12 +59,18 @@ const InteractiveTaggedText_ = React.memo(InteractiveTaggedText__)
  * Core loop to display {@link TaggedText} objects. Invokes `InnerTagUi` on `tag` nodes in order to support
  * various embedded information, for example subexpression information stored in {@link CodeWithInfos}.
  */
-export function InteractiveTaggedText<T, U>({ fmt, InnerTagUi }: InteractiveTaggedTextProps<T, U>) {
+export function InteractiveTaggedText<T>({ fmt, InnerTagUi }: InteractiveTaggedTextProps<T>) {
     return <InteractiveTaggedText_ fmt={fmt} InnerTagUi={InnerTagUi} />
 }
 
+type SubexprInfoWithInfo = SubexprInfo & Required<Pick<SubexprInfo, 'info'>>
+
+function hasInfo(i: SubexprInfo): i is SubexprInfoWithInfo {
+    return i.info !== undefined
+}
+
 interface TypePopupContentsProps {
-    info: SubexprInfo
+    info: SubexprInfoWithInfo
 }
 
 /**
@@ -175,12 +181,16 @@ const DIFF_TAG_TO_EXPLANATION: { [K in DiffTag]: string } = {
     willDelete: 'This subexpression will be deleted.',
 }
 
+interface HoverableCodeTagProps extends InteractiveTagProps<SubexprInfoWithInfo, HighlightedSubexprInfo> {
+    className?: string
+}
+
 /**
  * Tagged spans can be hovered over to display extra info stored in the associated `SubexprInfo`.
  * Moreover if this component is rendered in a context where locations can be selected, the span
  * can be shift-clicked to select it.
  */
-function InteractiveCodeTag({ tag: ct, fmt }: InteractiveTagProps<SubexprInfo, HighlightedSubexprInfo>) {
+function HoverableCodeTag({ tag: ct, fmt, className: extraClassName }: HoverableCodeTagProps) {
     const rs = useRpcSession()
     const ec = React.useContext(EditorContext)
     const ref = React.useRef<HTMLSpanElement>(null)
@@ -251,10 +261,7 @@ function InteractiveCodeTag({ tag: ct, fmt }: InteractiveTagProps<SubexprInfo, H
         [fetchGoToLoc, ec, setGoToDefErrorTooltipDisplayed],
     )
 
-    let className = hhl.className + sl.className
-    if (ct.diffStatus) {
-        className += DIFF_TAG_TO_CLASS[ct.diffStatus] + ' '
-    }
+    const className = hhl.className + sl.className + (extraClassName ?? '')
 
     // ID that we can use to identify the component that a context menu was opened in.
     // When selecting a custom context menu entry, VS Code will execute a VS Code command
@@ -344,13 +351,13 @@ function InteractiveCodeTag({ tag: ct, fmt }: InteractiveTagProps<SubexprInfo, H
             >
                 {tt.tooltip}
                 {ht.tooltip}
-                <InteractiveTaggedText fmt={fmt} InnerTagUi={InteractiveCodeTag_} />
+                <InteractiveTaggedText fmt={fmt} InnerTagUi={InteractiveCodeTag} />
             </span>
         </LogicalDomContext.Provider>
     )
 }
 
-function InteractiveCodeTag_({ tag: ct, fmt }: InteractiveTagProps<HighlightedSubexprInfo, HighlightedSubexprInfo>) {
+function InteractiveCodeTag({ tag: ct, fmt }: InteractiveTagProps<HighlightedSubexprInfo>) {
     if (ct === 'highlighted') {
         return (
             <span className="highlighted-text">
@@ -358,7 +365,12 @@ function InteractiveCodeTag_({ tag: ct, fmt }: InteractiveTagProps<HighlightedSu
             </span>
         )
     }
-    return <InteractiveCodeTag tag={ct} fmt={fmt} />
+    const diffClass = ct.diffStatus ? DIFF_TAG_TO_CLASS[ct.diffStatus] : undefined
+    if (hasInfo(ct)) {
+        return <HoverableCodeTag tag={ct} fmt={fmt} className={diffClass} />
+    }
+    const inner = <InteractiveTaggedText fmt={fmt} InnerTagUi={InteractiveCodeTag} />
+    return diffClass ? <span className={diffClass}>{inner}</span> : inner
 }
 
 export type InteractiveCodeProps = InteractiveTextComponentProps<HighlightedSubexprInfo>
@@ -371,7 +383,7 @@ export function InteractiveCode(props: InteractiveCodeProps) {
     }
     return (
         <span className="font-code">
-            <InteractiveTaggedText {...props} InnerTagUi={InteractiveCodeTag_} />
+            <InteractiveTaggedText {...props} InnerTagUi={InteractiveCodeTag} />
         </span>
     )
 }

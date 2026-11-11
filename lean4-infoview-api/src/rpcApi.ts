@@ -21,7 +21,7 @@ export type DiffTag = 'wasChanged' | 'willChange' | 'wasDeleted' | 'willDelete' 
 export type SubexprPos = string
 
 export interface SubexprInfo {
-    info: InfoWithCtx
+    info?: InfoWithCtx
     subexprPos?: SubexprPos
     diffStatus?: DiffTag
 }
