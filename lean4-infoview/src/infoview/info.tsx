@@ -19,7 +19,7 @@ import { ConfigContext, EditorContext, EnvPosContext } from './contexts'
 import { GoalsLocation, Locations, LocationsContext } from './goalLocation'
 import { FilteredGoals, goalsToString } from './goals'
 import { lspDiagToInteractive, MessagesList, TallyDisplay, tallyOfDiags } from './messages'
-import { ProgressContext } from './progressStore'
+import { ProgressContext, type DocProgress } from './progressStore'
 import { RpcContext, useRpcSessionConnector } from './rpcSessions'
 import { useLspDiagnostics } from './diagnosticsStore'
 import { PanelWidgetDisplay } from './userWidget'
@@ -528,21 +528,16 @@ async function fetchInfo(
     return undefined
 }
 
-function useIsProcessingAt(p: DocumentPosition): boolean {
-    const progress = React.useContext(ProgressContext)
-    const getSnapshot = () => {
-        const processing = progress.get(p.uri)?.processing
-        if (!processing) return false
-        return processing.some(i => RangeHelpers.contains(i.range, p))
+interface ProgressAtPos {
+    version: number | undefined
+    isProcessing: boolean
+}
+
+function computeProgressAtPos(doc: DocProgress | undefined, pos: DocumentPosition): ProgressAtPos {
+    return {
+        version: doc?.version,
+        isProcessing: doc ? doc.processing.some(i => RangeHelpers.contains(i.range, pos)) : false,
     }
-    const subscribe = React.useCallback(
-        (onStoreChange: () => void) => {
-            const h = progress.changed.on(onStoreChange, p.uri)
-            return () => h.dispose()
-        },
-        [progress, p.uri],
-    )
-    return React.useSyncExternalStore(subscribe, getSnapshot)
 }
 
 function useLspDiagnosticsAt(pos: DocumentPosition, allErrorsOnLine: boolean): LeanDiagnostic[] {
@@ -565,11 +560,11 @@ export type InfoProps = InfoPinnable & { pos: DocumentPosition }
 /** Fetches info from the server and renders an {@link InfoDisplay}. */
 export function Info(props: InfoProps) {
     const config = React.useContext(ConfigContext)
+    const progressStore = React.useContext(ProgressContext)
     const getRpcSession = useRpcSessionConnector()
     const pos = props.pos
 
     const lspDiagsHere = useLspDiagnosticsAt(pos, config.allErrorsOnLine)
-    const serverIsProcessing = useIsProcessingAt(pos)
 
     const [displayState, setDisplayState] = React.useState<InfoState>(() => ({
         pos,
@@ -613,10 +608,33 @@ export function Info(props: InfoProps) {
         [debouncer, getRpcSession, pos, lspDiagsHere, config.debounceTime],
     )
 
-    // Refetch on mount and whenever relevant inputs change.
+    const lastProgressRef = React.useRef<ProgressAtPos>({ version: undefined, isProcessing: false })
+
+    // Refetch and update progress state on mount, as well as whenever relevant inputs change.
     React.useEffect(() => {
+        lastProgressRef.current = computeProgressAtPos(progressStore.get(pos.uri), pos)
         void scheduleFetch(config.debounceTime, false, false)
-    }, [scheduleFetch, config.debounceTime, serverIsProcessing])
+    }, [scheduleFetch, progressStore, pos, config.debounceTime])
+
+    // Subscribe to server progress for `pos.uri`.
+    // Trigger a fetch when the processing state changes.
+    useEvent(
+        progressStore.changed,
+        doc => {
+            const prev = lastProgressRef.current
+            const next = computeProgressAtPos(doc, pos)
+            lastProgressRef.current = next
+            if (!doc) return
+
+            const versionChanged = next.version !== undefined && next.version !== prev.version
+            const processingChanged = next.isProcessing !== prev.isProcessing
+            if (versionChanged || processingChanged) {
+                void scheduleFetch(config.debounceTime, false, false)
+            }
+        },
+        [scheduleFetch, pos, config.debounceTime],
+        pos.uri,
+    )
 
     // While `lake setup-file` is running,
     // Lake output is published as info diagnostics whose `fullRange` is the whole file
