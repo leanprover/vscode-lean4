@@ -39,6 +39,8 @@ export function Infos() {
                 // NOTE(WN): It's important to make a clone here, otherwise this
                 // actually mutates the pin. React state updates must be pure.
                 // See https://github.com/facebook/react/issues/12856
+                // NOTE(WN): We maintain the `key` when a pin is moved around to maintain
+                // its component identity and minimise flickering.
                 const newPin: Keyed<DocumentPosition> = { ...pin }
                 for (const chg of params.contentChanges) {
                     if (!TextDocumentContentChangeEvent.isIncremental(chg)) {
@@ -77,11 +79,12 @@ export function Infos() {
                         newPin.character = lastLineLen + (oldPin.character - chg.range.end.character)
                     }
                 }
-                if (!DocumentPosition.isEqual(newPin, pin)) changed = true
-
-                // NOTE(WN): We maintain the `key` when a pin is moved around to maintain
-                // its component identity and minimise flickering.
-                return newPin
+                if (DocumentPosition.isEqual(newPin, pin)) {
+                    return pin
+                } else {
+                    changed = true
+                    return newPin
+                }
             })
 
             if (changed) return newPins.filter(p => p !== null)
