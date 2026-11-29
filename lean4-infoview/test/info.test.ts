@@ -6,6 +6,7 @@ import type {
     InteractiveGoals,
     LeanDiagnostic,
     LeanFileProgressParams,
+    LeanFileProgressProcessingInfo,
     LeanPublishDiagnosticsParams,
     RpcCallParams,
 } from '@leanprover/infoview-api'
@@ -47,6 +48,17 @@ function locationAt(line: number, character: number, uri: DocumentUri = TEST_URI
     return { uri, range: { start: pos, end: pos } }
 }
 
+function mkLine1Diagnostic(message: string): LeanDiagnostic {
+    return {
+        range: {
+            start: { line: 0, character: 0 },
+            end: { line: 0, character: 6 },
+        },
+        severity: DiagnosticSeverity.Information,
+        message,
+    }
+}
+
 type GoalsMode = { reply: InteractiveGoals } | { error: unknown } | 'suspend'
 
 interface PendingGoalCall {
@@ -55,11 +67,21 @@ interface PendingGoalCall {
     abortSignal?: AbortSignal
 }
 
+/** A fake editor with a single document open at `TEST_URI`. */
 interface MockEditor {
     serverSubscriptions: Map<string, number>
     clientSubscriptions: Map<string, number>
 
     api: EditorApi
+
+    /** Current version of the document. */
+    docVersion: number
+    /** Sends a `textDocument/publishDiagnostics` server notification. */
+    notifyDiagnostics(diagnostics: LeanDiagnostic[]): Promise<void>
+    /** Sends a `$/lean/fileProgress` server notification. */
+    notifyProgress(processing: LeanFileProgressProcessingInfo[]): Promise<void>
+    /** Sends a `textDocument/didChange` client notification. */
+    notifyDidChange(contentChanges: TextDocumentContentChangeEvent[]): Promise<void>
 
     /** `getInteractiveGoals` gives the same response at all locations.
      * This controls the response:
@@ -69,22 +91,52 @@ interface MockEditor {
     goalsMode: GoalsMode
     /** Currently pending `getInteractiveGoals` requests. */
     pendingGoals: PendingGoalCall[]
-    /** Number of currently pending `getInteractiveGoals` requests. */
-    numPendingGoals(): number
     /** Number of `getInteractiveGoals` requests made during the editor's lifetime. */
-    numGoalCalls: number
+    numGoalCalls(): number
 }
 
-function initMockEditor(initialGoalsMode: GoalsMode = { reply: { goals: [] } }): MockEditor {
+function initMockEditor(
+    container: HTMLElement,
+    initialGoalsMode: GoalsMode = { reply: { goals: [] } },
+): { editor: MockEditor; infoviewApi: InfoviewApi } {
     const pendingGoals: PendingGoalCall[] = []
+    let numGoalCalls = 0
 
     const editor: MockEditor = {
         serverSubscriptions: new Map<string, number>(),
         clientSubscriptions: new Map<string, number>(),
         goalsMode: initialGoalsMode,
         pendingGoals,
-        numGoalCalls: 0,
-        numPendingGoals: () => pendingGoals.length,
+        numGoalCalls: () => numGoalCalls,
+        docVersion: 1,
+        notifyDiagnostics: async diagnostics => {
+            if (editor.serverSubscriptions.has('textDocument/publishDiagnostics')) {
+                const diags: LeanPublishDiagnosticsParams = {
+                    uri: TEST_URI,
+                    version: editor.docVersion,
+                    diagnostics,
+                }
+                await infoviewApi.gotServerNotification('textDocument/publishDiagnostics', diags)
+            }
+        },
+        notifyProgress: async processing => {
+            if (editor.serverSubscriptions.has('$/lean/fileProgress')) {
+                const progress: LeanFileProgressParams = {
+                    textDocument: { uri: TEST_URI, version: editor.docVersion },
+                    processing,
+                }
+                await infoviewApi.gotServerNotification('$/lean/fileProgress', progress)
+            }
+        },
+        notifyDidChange: async contentChanges => {
+            if (editor.clientSubscriptions.has('textDocument/didChange')) {
+                const didChange: DidChangeTextDocumentParams = {
+                    textDocument: { uri: TEST_URI, version: editor.docVersion },
+                    contentChanges,
+                }
+                await infoviewApi.sentClientNotification('textDocument/didChange', didChange)
+            }
+        },
         api: {
             saveConfig: async () => {},
             sendClientRequest: async (_uri, method, params, options) => {
@@ -92,7 +144,7 @@ function initMockEditor(initialGoalsMode: GoalsMode = { reply: { goals: [] } }):
                     const call = params as RpcCallParams
                     switch (call.method) {
                         case 'Lean.Widget.getInteractiveGoals':
-                            editor.numGoalCalls += 1
+                            numGoalCalls += 1
                             if (editor.goalsMode === 'suspend') {
                                 return await new Promise<InteractiveGoals>((resolve, reject) => {
                                     const entry: PendingGoalCall = {
@@ -157,14 +209,15 @@ function initMockEditor(initialGoalsMode: GoalsMode = { reply: { goals: [] } }):
         },
     }
 
-    return editor
+    const infoviewApi = renderInfoview(editor.api, container)
+
+    return { editor, infoviewApi }
 }
 
 interface InitTestDataOptions {
     /** {@link InfoviewConfig.debounceTime} */
     debounceTime?: number
-    /** Diagnostics sent in every `textDocument/publishDiagnostics`. */
-    diagnostics?: LeanDiagnostic[]
+    initialDiagnostics?: LeanDiagnostic[]
     initialGoalsMode?: GoalsMode
 }
 
@@ -173,8 +226,9 @@ interface TestData {
     editor: MockEditor
     infoviewApi: InfoviewApi
     /** Simulates a document edit where the server elaborates quickly
-     * (no non-empty `$/lean/fileProgress` range)
-     * and no diagnostics are produced. */
+     * (no non-empty `$/lean/fileProgress` range),
+     * no diagnostics are produced,
+     * and the goals become `newGoals`. */
     applyEdit(contentChanges: TextDocumentContentChangeEvent[], newGoals: InteractiveGoals): Promise<void>
     /** Unmounts the infoview contents and removes its DOM container. */
     cleanup(): Promise<void>
@@ -182,59 +236,31 @@ interface TestData {
 
 async function initTestData(options: InitTestDataOptions = {}): Promise<TestData> {
     const initialGoalsMode = options.initialGoalsMode ?? { reply: { goals: [] } }
-    const editor = initMockEditor(initialGoalsMode)
-    const diagnostics = options.diagnostics ?? []
-
-    const cursorPos = locationAt(0, 0)
-
-    let docVersion = 1
-    const notifyElaborationFinished = async () => {
-        if (editor.serverSubscriptions.has('$/lean/fileProgress')) {
-            const progress: LeanFileProgressParams = {
-                textDocument: { uri: cursorPos.uri, version: docVersion },
-                processing: [],
-            }
-            await infoviewApi.gotServerNotification('$/lean/fileProgress', progress)
-        }
-
-        if (editor.serverSubscriptions.has('textDocument/publishDiagnostics')) {
-            const diags: LeanPublishDiagnosticsParams = {
-                uri: cursorPos.uri,
-                version: docVersion,
-                diagnostics,
-            }
-            await infoviewApi.gotServerNotification('textDocument/publishDiagnostics', diags)
-        }
-    }
-
-    const applyEdit = async (contentChanges: TextDocumentContentChangeEvent[], newGoals: InteractiveGoals) => {
-        editor.goalsMode = { reply: newGoals }
-        docVersion += 1
-
-        if (editor.clientSubscriptions.has('textDocument/didChange')) {
-            const didChange: DidChangeTextDocumentParams = {
-                textDocument: { uri: cursorPos.uri, version: docVersion },
-                contentChanges,
-            }
-            await infoviewApi.sentClientNotification('textDocument/didChange', didChange)
-        }
-
-        await notifyElaborationFinished()
-    }
-
-    const cleanup = async () => {
-        for (const g of editor.pendingGoals) {
-            g.resolve({ goals: [] })
-        }
-        await infoviewApi.serverStopped({ message: 'stopped', reason: 'test cleanup' })
-        container.remove()
-    }
+    const initialDiagnostics = options.initialDiagnostics ?? []
 
     // Mount and initialize InfoView
     const container = document.createElement('div')
     document.body.appendChild(container)
 
-    const infoviewApi = renderInfoview(editor.api, container)
+    const { editor, infoviewApi } = initMockEditor(container, initialGoalsMode)
+
+    const cursorPos = locationAt(0, 0)
+
+    const applyEdit = async (contentChanges: TextDocumentContentChangeEvent[], newGoals: InteractiveGoals) => {
+        editor.goalsMode = { reply: newGoals }
+        editor.docVersion += 1
+        await editor.notifyDidChange(contentChanges)
+        await editor.notifyProgress([])
+        await editor.notifyDiagnostics([])
+    }
+
+    const cleanup = async () => {
+        for (const g of [...editor.pendingGoals]) {
+            g.resolve({ goals: [] })
+        }
+        await infoviewApi.serverStopped({ message: 'stopped', reason: 'test cleanup' })
+        container.remove()
+    }
 
     // Wait for React to mount `Main` and subscribe to LSP notifications before firing initial events.
     await vi.waitUntil(
@@ -262,7 +288,8 @@ async function initTestData(options: InitTestDataOptions = {}): Promise<TestData
         },
     })
 
-    await notifyElaborationFinished()
+    await editor.notifyProgress([])
+    await editor.notifyDiagnostics(initialDiagnostics)
     await infoviewApi.initialize(cursorPos)
 
     return { infoviewContainer: container, editor, infoviewApi, applyEdit, cleanup }
@@ -280,17 +307,8 @@ describe('Info Component', () => {
     when `getInteractiveDiagnostics` returns no diagnostics (e.g. because Lake failed),
     fall back to non-interactive LSP diagnostics at the cursor position. */
     it('falls back on non-interactive diagnostics when interactive diagnostics are empty', async () => {
-        const lakeDiag: LeanDiagnostic = {
-            range: {
-                start: { line: 0, character: 0 },
-                end: { line: 0, character: 6 },
-            },
-            severity: DiagnosticSeverity.Error,
-            message: 'lake failed',
-        }
-
         test = await initTestData({
-            diagnostics: [lakeDiag],
+            initialDiagnostics: [mkLine1Diagnostic('lake failed')],
             initialGoalsMode: { reply: { goals: [] } },
         })
 
@@ -318,7 +336,7 @@ describe('Info Component', () => {
 
         await vi.waitFor(
             () => {
-                expect(test?.editor.numGoalCalls).toBeGreaterThanOrEqual(2)
+                expect(test?.editor.numGoalCalls()).toBeGreaterThanOrEqual(2)
                 expect(test?.infoviewContainer.textContent).toContain('goal a')
                 expect(test?.infoviewContainer.textContent).not.toContain('Error updating:')
             },
@@ -366,7 +384,7 @@ describe('Info Component', () => {
             { timeout: 500, interval: 10 },
         )
 
-        const callsBefore = test.editor.numGoalCalls
+        const callsBefore = test.editor.numGoalCalls()
         test.editor.goalsMode = { reply: mkSimpleGoal('goal intermediate') }
 
         // Simulate holding an arrow key: 6 rapid cursor moves well within `debounceTime`.
@@ -388,8 +406,37 @@ describe('Info Component', () => {
             { timeout: 500, interval: 10 },
         )
 
-        const callsMade = test.editor.numGoalCalls - callsBefore
+        const callsMade = test.editor.numGoalCalls() - callsBefore
         expect(callsMade).toBeGreaterThanOrEqual(1)
         expect(callsMade).toBeLessThanOrEqual(2)
+    })
+
+    it('shows up-to-date LSP diagnostics that changed while a goals request was in flight', async () => {
+        test = await initTestData({
+            initialGoalsMode: 'suspend',
+            initialDiagnostics: [mkLine1Diagnostic('diag 1')],
+        })
+
+        // Wait for the initial goals request (started while 'diag 1' was published) to be in flight.
+        await vi.waitUntil(() => test?.editor.pendingGoals[0], { timeout: 500, interval: 10 })
+
+        // While the goals request is still in flight,
+        // the server publishes a newer ordinary diagnostic on line 1.
+        await test.editor.notifyDiagnostics([mkLine1Diagnostic('diag 2')])
+
+        // Respond to all goals requests (old and any replacement).
+        test.editor.goalsMode = { reply: mkSimpleGoal('goal a') }
+        for (const g of [...test.editor.pendingGoals]) {
+            g.resolve(mkSimpleGoal('goal a'))
+        }
+
+        await vi.waitFor(
+            () => {
+                expect(test?.infoviewContainer.textContent).toContain('goal a')
+                expect(test?.infoviewContainer.textContent).toContain('diag 2')
+                expect(test?.infoviewContainer.textContent).not.toContain('diag 1')
+            },
+            { timeout: 500, interval: 10 },
+        )
     })
 })
