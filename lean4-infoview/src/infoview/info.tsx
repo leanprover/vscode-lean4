@@ -77,7 +77,9 @@ const InfoStatusBar = React.memo(function InfoStatusBar(props: InfoStatusBarProp
     }
 
     return (
-        <summary style={{ transition: 'color 0.5s ease' }} className={'mv2 pointer non-selectable' + statusColor}>
+        <summary style={{ transition: 'color 0.5s ease' }}
+            className={'mv2 pointer non-selectable' + statusColor}
+            data-id="info-status-summary">
             {locationString}
             {isPinned && !isPaused && ' (pinned)'}
             {!isPinned && isPaused && ' (paused)'}
