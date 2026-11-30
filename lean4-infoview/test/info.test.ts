@@ -3,6 +3,7 @@ import type {
     EditorApi,
     InfoviewApi,
     InfoviewConfig,
+    InteractiveDiagnostic,
     InteractiveGoals,
     LeanDiagnostic,
     LeanFileProgressParams,
@@ -48,6 +49,7 @@ function locationAt(line: number, character: number, uri: DocumentUri = TEST_URI
     return { uri, range: { start: pos, end: pos } }
 }
 
+/** A plan LSP diagnostic on line 1. */
 function mkLine1Diagnostic(message: string): LeanDiagnostic {
     return {
         range: {
@@ -59,12 +61,54 @@ function mkLine1Diagnostic(message: string): LeanDiagnostic {
     }
 }
 
-type GoalsMode = { reply: InteractiveGoals } | { error: unknown } | 'suspend'
+/** An interactive diagnostic on line 1. No `MsgEmbed` tags. */
+function mkLine1InteractiveDiagnostic(message: string): InteractiveDiagnostic {
+    return {
+        ...mkLine1Diagnostic(message),
+        message: { text: message },
+    }
+}
 
-interface PendingGoalCall {
-    resolve(goals: InteractiveGoals): void
+/** Controls how a mocked RPC endpoint responds:
+ * - `{ reply }`: resolves immediately with `reply`.
+ * - `{ error }`: rejects immediately with `error`.
+ * - `'suspend'`: stays pending until resolved or rejected via the corresponding {@link PendingCall}. */
+type ReplyMode<T> = { reply: T } | { error: unknown } | 'suspend'
+
+interface PendingCall<T> {
+    resolve(reply: T): void
     reject(err: unknown): void
+    /** May be aborted by the RPC client. */
     abortSignal?: AbortSignal
+}
+
+async function handleRpcRequest<T>(
+    mode: ReplyMode<T>,
+    pending: PendingCall<T>[],
+    abortSignal?: AbortSignal,
+): Promise<T> {
+    if (mode === 'suspend') {
+        return await new Promise<T>((resolve, reject) => {
+            const entry: PendingCall<T> = {
+                resolve: reply => {
+                    const idx = pending.indexOf(entry)
+                    if (idx !== -1) pending.splice(idx, 1)
+                    resolve(reply)
+                },
+                reject: err => {
+                    const idx = pending.indexOf(entry)
+                    if (idx !== -1) pending.splice(idx, 1)
+                    reject(err)
+                },
+                abortSignal,
+            }
+            pending.push(entry)
+        })
+    }
+    if ('error' in mode) {
+        throw mode.error
+    }
+    return mode.reply
 }
 
 /** A fake editor with a single document open at `TEST_URI`. */
@@ -83,24 +127,30 @@ interface MockEditor {
     /** Sends a `textDocument/didChange` client notification. */
     notifyDidChange(contentChanges: TextDocumentContentChangeEvent[]): Promise<void>
 
-    /** `getInteractiveGoals` gives the same response at all locations.
-     * This controls the response:
-     * - `{ reply }`: resolves immediately with the given goals.
-     * - `{ error }`: rejects immediately with `error`.
-     * - `'suspend'`: stays pending until resolved or rejected via `pendingGoals`. */
-    goalsMode: GoalsMode
+    /** Controls responses to `Lean.Widget.getInteractiveGoals` (same at all locations). */
+    goalsMode: ReplyMode<InteractiveGoals>
     /** Currently pending `getInteractiveGoals` requests. */
-    pendingGoals: PendingGoalCall[]
+    pendingGoals: PendingCall<InteractiveGoals>[]
     /** Number of `getInteractiveGoals` requests made during the editor's lifetime. */
     numGoalCalls(): number
+
+    /** Controls responses to `Lean.Widget.getInteractiveDiagnostics` (same at all locations). */
+    interactiveDiagnosticsMode: ReplyMode<InteractiveDiagnostic[]>
+    /** Currently pending `getInteractiveDiagnostics` requests. */
+    pendingInteractiveDiagnostics: PendingCall<InteractiveDiagnostic[]>[]
+    /** Number of `getInteractiveDiagnostics` requests made during the editor's lifetime. */
+    numInteractiveDiagnosticsCalls(): number
 }
 
 function initMockEditor(
     container: HTMLElement,
-    initialGoalsMode: GoalsMode = { reply: { goals: [] } },
+    initialGoalsMode: ReplyMode<InteractiveGoals> = { reply: { goals: [] } },
+    initialInteractiveDiagnosticsMode: ReplyMode<InteractiveDiagnostic[]> = { reply: [] },
 ): { editor: MockEditor; infoviewApi: InfoviewApi } {
-    const pendingGoals: PendingGoalCall[] = []
+    const pendingGoals: PendingCall<InteractiveGoals>[] = []
     let numGoalCalls = 0
+    const pendingInteractiveDiagnostics: PendingCall<InteractiveDiagnostic[]>[] = []
+    let numInteractiveDiagnosticsCalls = 0
 
     const editor: MockEditor = {
         serverSubscriptions: new Map<string, number>(),
@@ -108,6 +158,9 @@ function initMockEditor(
         goalsMode: initialGoalsMode,
         pendingGoals,
         numGoalCalls: () => numGoalCalls,
+        interactiveDiagnosticsMode: initialInteractiveDiagnosticsMode,
+        pendingInteractiveDiagnostics,
+        numInteractiveDiagnosticsCalls: () => numInteractiveDiagnosticsCalls,
         docVersion: 1,
         notifyDiagnostics: async diagnostics => {
             if (editor.serverSubscriptions.has('textDocument/publishDiagnostics')) {
@@ -145,34 +198,18 @@ function initMockEditor(
                     switch (call.method) {
                         case 'Lean.Widget.getInteractiveGoals':
                             numGoalCalls += 1
-                            if (editor.goalsMode === 'suspend') {
-                                return await new Promise<InteractiveGoals>((resolve, reject) => {
-                                    const entry: PendingGoalCall = {
-                                        resolve: g => {
-                                            const idx = pendingGoals.indexOf(entry)
-                                            if (idx !== -1) pendingGoals.splice(idx, 1)
-                                            resolve(g)
-                                        },
-                                        reject: err => {
-                                            const idx = pendingGoals.indexOf(entry)
-                                            if (idx !== -1) pendingGoals.splice(idx, 1)
-                                            reject(err)
-                                        },
-                                        abortSignal: options?.abortSignal,
-                                    }
-                                    pendingGoals.push(entry)
-                                })
-                            }
-                            if ('error' in editor.goalsMode) {
-                                throw editor.goalsMode.error
-                            }
-                            return editor.goalsMode.reply
+                            return await handleRpcRequest(editor.goalsMode, pendingGoals, options?.abortSignal)
                         case 'Lean.Widget.getInteractiveTermGoal':
                             return null
                         case 'Lean.Widget.getWidgets':
                             return { widgets: [] }
                         case 'Lean.Widget.getInteractiveDiagnostics':
-                            return []
+                            numInteractiveDiagnosticsCalls += 1
+                            return await handleRpcRequest(
+                                editor.interactiveDiagnosticsMode,
+                                pendingInteractiveDiagnostics,
+                                options?.abortSignal,
+                            )
                         default:
                             return null
                     }
@@ -218,7 +255,8 @@ interface InitTestDataOptions {
     /** {@link InfoviewConfig.debounceTime} */
     debounceTime?: number
     initialDiagnostics?: LeanDiagnostic[]
-    initialGoalsMode?: GoalsMode
+    initialInteractiveDiagnosticsMode?: ReplyMode<InteractiveDiagnostic[]>
+    initialGoalsMode?: ReplyMode<InteractiveGoals>
 }
 
 interface TestData {
@@ -236,13 +274,14 @@ interface TestData {
 
 async function initTestData(options: InitTestDataOptions = {}): Promise<TestData> {
     const initialGoalsMode = options.initialGoalsMode ?? { reply: { goals: [] } }
+    const initialInteractiveDiagnosticsMode = options.initialInteractiveDiagnosticsMode ?? { reply: [] }
     const initialDiagnostics = options.initialDiagnostics ?? []
 
     // Mount and initialize InfoView
     const container = document.createElement('div')
     document.body.appendChild(container)
 
-    const { editor, infoviewApi } = initMockEditor(container, initialGoalsMode)
+    const { editor, infoviewApi } = initMockEditor(container, initialGoalsMode, initialInteractiveDiagnosticsMode)
 
     const cursorPos = locationAt(0, 0)
 
@@ -257,6 +296,9 @@ async function initTestData(options: InitTestDataOptions = {}): Promise<TestData
     const cleanup = async () => {
         for (const g of [...editor.pendingGoals]) {
             g.resolve({ goals: [] })
+        }
+        for (const d of [...editor.pendingInteractiveDiagnostics]) {
+            d.resolve([])
         }
         await infoviewApi.serverStopped({ message: 'stopped', reason: 'test cleanup' })
         container.remove()
@@ -303,18 +345,34 @@ describe('Info Component', () => {
         test = undefined
     })
 
+    it('renders interactive diagnostics instead of LSP diagnostics', async () => {
+        test = await initTestData({
+            initialDiagnostics: [mkLine1Diagnostic('plain diag')],
+            initialInteractiveDiagnosticsMode: { reply: [mkLine1InteractiveDiagnostic('interactive diag')] },
+        })
+
+        await vi.waitFor(
+            () => {
+                expect(test?.infoviewContainer.textContent).toContain('interactive diag')
+                expect(test?.infoviewContainer.textContent).not.toContain('plain diag')
+            },
+            { timeout: 500, interval: 10 },
+        )
+    })
+
     /* Regression test for https://github.com/leanprover/vscode-lean4/issues/90:
     when `getInteractiveDiagnostics` returns no diagnostics (e.g. because Lake failed),
     fall back to non-interactive LSP diagnostics at the cursor position. */
     it('falls back on non-interactive diagnostics when interactive diagnostics are empty', async () => {
         test = await initTestData({
             initialDiagnostics: [mkLine1Diagnostic('lake failed')],
-            initialGoalsMode: { reply: { goals: [] } },
+            initialInteractiveDiagnosticsMode: { reply: [] },
         })
 
         await vi.waitFor(
             () => {
                 expect(test?.infoviewContainer.textContent).toContain('lake failed')
+                // Spinner isn't visible - display isn't updating.
                 const spinner = test?.infoviewContainer.querySelector<HTMLSpanElement>(
                     '[data-id="info-status-spinner"]',
                 )
@@ -411,18 +469,20 @@ describe('Info Component', () => {
         expect(callsMade).toBeLessThanOrEqual(2)
     })
 
-    it('shows up-to-date LSP diagnostics that changed while a goals request was in flight', async () => {
+    it('shows up-to-date diagnostics that changed while a goals request was in flight', async () => {
         test = await initTestData({
             initialGoalsMode: 'suspend',
-            initialDiagnostics: [mkLine1Diagnostic('diag 1')],
+            initialDiagnostics: [mkLine1Diagnostic('plain diag 1')],
+            initialInteractiveDiagnosticsMode: { reply: [mkLine1InteractiveDiagnostic('interactive diag 1')] },
         })
 
         // Wait for the initial goals request (started while 'diag 1' was published) to be in flight.
         await vi.waitUntil(() => test?.editor.pendingGoals[0], { timeout: 500, interval: 10 })
 
         // While the goals request is still in flight,
-        // the server publishes a newer ordinary diagnostic on line 1.
-        await test.editor.notifyDiagnostics([mkLine1Diagnostic('diag 2')])
+        // the server publishes a newer diagnostic on line 1.
+        test.editor.interactiveDiagnosticsMode = { reply: [mkLine1InteractiveDiagnostic('interactive diag 2')] }
+        await test.editor.notifyDiagnostics([mkLine1Diagnostic('plain diag 2')])
 
         // Respond to all goals requests (old and any replacement).
         test.editor.goalsMode = { reply: mkSimpleGoal('goal a') }
@@ -433,8 +493,8 @@ describe('Info Component', () => {
         await vi.waitFor(
             () => {
                 expect(test?.infoviewContainer.textContent).toContain('goal a')
-                expect(test?.infoviewContainer.textContent).toContain('diag 2')
-                expect(test?.infoviewContainer.textContent).not.toContain('diag 1')
+                expect(test?.infoviewContainer.textContent).toContain('interactive diag 2')
+                expect(test?.infoviewContainer.textContent).not.toContain('interactive diag 1')
             },
             { timeout: 500, interval: 10 },
         )
