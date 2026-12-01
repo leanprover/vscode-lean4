@@ -587,11 +587,17 @@ export function Info(props: InfoProps) {
     // Abort in-flight requests and clear timers on unmount.
     React.useEffect(() => debouncer.dispose, [debouncer])
 
+    const [delayed, setDelayed] = React.useState<{
+        diags: LeanDiagnostic[],
+        uri: string,
+    } | undefined>(undefined)
+
     const scheduleFetch = React.useCallback(
         async (debounceMs: number, reuseInFlight: boolean, waitForResponse: boolean) => {
             const resp = await debouncer.schedule(
                 abortSignal => {
-                    setDisplayState(prev => (prev.status === 'updating' ? prev : { ...prev, status: 'updating' }))
+                    setDisplayState(prev =>
+                        prev.status === 'updating' ? prev : { ...prev, status: 'updating' })
                     return fetchInfo(getRpcSession, pos, lspDiagsHere, config.debounceTime, abortSignal)
                 },
                 debounceMs,
@@ -601,6 +607,7 @@ export function Info(props: InfoProps) {
             if (resp === 'aborted') return
             if (resp.state === 'resolved' && resp.value !== undefined) {
                 setDisplayState(resp.value)
+                setDelayed(undefined)
             }
         },
         [debouncer, getRpcSession, pos, lspDiagsHere, config.debounceTime],
@@ -617,34 +624,38 @@ export function Info(props: InfoProps) {
     // All RPC requests block until Lake finishes,
     // so we fall back to showing these LSP diagnostics
     // if the server does not respond within half a second.
-    const [fetchDelayed, setFetchDelayed] = React.useState(false)
     const isAllHeaderDiags = lspDiagsHere.length > 0 && lspDiagsHere.every(diag => diag.range.start.line === 0)
     React.useEffect(() => {
-        setFetchDelayed(false)
+        setDelayed(undefined)
         if (displayState.status !== 'updating' || !isAllHeaderDiags) {
             return
         }
-        const tm = window.setTimeout(() => setFetchDelayed(true), 500)
+        const tm = window.setTimeout(() => setDelayed({ uri: pos.uri, diags: [] }), 500)
         return () => window.clearTimeout(tm)
-    }, [displayState.status, isAllHeaderDiags, pos.uri, pos.line, pos.character])
+    }, [displayState.status, isAllHeaderDiags, pos.uri])
 
-    const lspDiagsFallback = React.useMemo(() => lspDiagsHere.map(lspDiagToInteractive), [lspDiagsHere])
-    const shownState: InfoState =
-        displayState.status === 'updating' && fetchDelayed && isAllHeaderDiags
-            ? {
-                  pos,
-                  status: 'updating',
-                  messages: lspDiagsFallback,
-                  goals: undefined,
-                  termGoal: undefined,
-                  error: undefined,
-                  userWidgets: [],
-                  rpcSess: displayState.rpcSess,
-              }
-            : displayState
+    if (
+        displayState.status === 'updating' &&
+        delayed &&
+        delayed.uri === pos.uri &&
+        isAllHeaderDiags &&
+        (delayed.diags !== lspDiagsHere || !DocumentPosition.isEqual(displayState.pos, pos))
+    ) {
+        setDisplayState({
+            pos,
+            status: 'updating',
+            messages: lspDiagsHere.map(lspDiagToInteractive),
+            goals: undefined,
+            termGoal: undefined,
+            error: undefined,
+            userWidgets: [],
+            rpcSess: displayState.rpcSess,
+        })
+        setDelayed({ ...delayed, diags: lspDiagsHere })
+    }
 
     // Provided to `InfoDisplay` for "Try again." and "Refresh paused state." UI actions.
     const triggerUpdate = React.useCallback(() => scheduleFetch(0, true, true), [scheduleFetch])
 
-    return <InfoDisplay kind={props.kind} onPin={props.onPin} {...shownState} triggerUpdate={triggerUpdate} />
+    return <InfoDisplay kind={props.kind} onPin={props.onPin} {...displayState} triggerUpdate={triggerUpdate} />
 }
