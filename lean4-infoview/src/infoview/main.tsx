@@ -15,10 +15,11 @@ import { CapabilityContext, ConfigContext, EditorContext, VersionContext } from 
 import { EditorConnection, EditorEvents } from './editorConnection'
 import { EventEmitter } from './event'
 import { Infos } from './infos'
-import { AllMessages, WithLspDiagnosticsContext } from './messages'
+import { AllMessages } from './messages'
 import { WithProgressStore } from './progressStore'
 import { WithRpcSessions } from './rpcSessions'
 import { ServerVersion } from './serverVersion'
+import { WithLspDiagnosticsStore } from './diagnosticsStore'
 import { useClientNotificationEffect, useEventResult } from './util'
 
 function Main() {
@@ -88,7 +89,7 @@ function Main() {
                 <VersionContext.Provider value={serverVersion}>
                     <WithProgressStore>
                         <WithRpcSessions>
-                            <WithLspDiagnosticsContext>{ret}</WithLspDiagnosticsContext>
+                            <WithLspDiagnosticsStore>{ret}</WithLspDiagnosticsStore>
                         </WithRpcSessions>
                     </WithProgressStore>
                 </VersionContext.Provider>

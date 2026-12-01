@@ -1,5 +1,4 @@
 import * as React from 'react'
-import fastIsEqual from 'react-fast-compare'
 import type { Location } from 'vscode-languageserver-protocol'
 
 import {
@@ -17,12 +16,13 @@ import {
     Widget_getWidgets,
 } from '@leanprover/infoview-api'
 import { Details } from './collapsing'
-import { ConfigContext, EditorContext, EnvPosContext, LspDiagnosticsContext } from './contexts'
+import { ConfigContext, EditorContext, EnvPosContext } from './contexts'
 import { GoalsLocation, Locations, LocationsContext } from './goalLocation'
 import { FilteredGoals, goalsToString } from './goals'
 import { lspDiagToInteractive, MessagesList, TallyDisplay, tallyOfDiags } from './messages'
 import { ProgressContext } from './progressStore'
 import { RpcContext, useRpcSessionAtPos } from './rpcSessions'
+import { useLspDiagnostics } from './diagnosticsStore'
 import { PanelWidgetDisplay } from './userWidget'
 import {
     basename,
@@ -540,6 +540,21 @@ function useIsProcessingAt(p: DocumentPosition): boolean {
     return React.useSyncExternalStore(subscribe, getSnapshot)
 }
 
+function useLspDiagnosticsAt(pos: DocumentPosition, allErrorsOnLine: boolean): LeanDiagnostic[] {
+    const select = React.useCallback(
+        (diags: LeanDiagnostic[]) =>
+            diags.filter(d =>
+                RangeHelpers.contains(
+                    d.fullRange || d.range,
+                    { line: pos.line, character: pos.character },
+                    allErrorsOnLine,
+                ),
+            ),
+        [pos.line, pos.character, allErrorsOnLine],
+    )
+    return useLspDiagnostics(pos.uri, select)
+}
+
 export type InfoProps = InfoPinnable & { pos: DocumentPosition }
 
 /** Fetches info from the server and renders an {@link InfoDisplay}. */
@@ -549,25 +564,7 @@ export function Info(props: InfoProps) {
     const pos = props.pos
     const rpcSess = useRpcSessionAtPos(pos)
 
-    // Compute the LSP diagnostics at this info's position. We try to ensure that if these remain
-    // the same, then so does the identity of `lspDiagsHere` so that it can be used as a dep.
-    const lspDiags = React.useContext(LspDiagnosticsContext)
-    const [lspDiagsHere, setLspDiagsHere] = React.useState<LeanDiagnostic[]>([])
-    React.useEffect(() => {
-        // Note: the curly braces are important. https://medium.com/geekculture/react-uncaught-typeerror-destroy-is-not-a-function-192738a6e79b
-        setLspDiagsHere(diags0 => {
-            const isHere = (d: LeanDiagnostic) =>
-                RangeHelpers.contains(
-                    d.fullRange || d.range,
-                    { line: pos.line, character: pos.character },
-                    config.allErrorsOnLine,
-                )
-            const newDiags = (lspDiags.get(pos.uri) || []).filter(isHere)
-            if (newDiags.length === diags0.length && newDiags.every((d, i) => fastIsEqual(d, diags0[i]))) return diags0
-            return newDiags
-        })
-    }, [lspDiags, pos.uri, pos.line, pos.character, config.allErrorsOnLine])
-
+    const lspDiagsHere = useLspDiagnosticsAt(pos, config.allErrorsOnLine)
     const serverIsProcessing = useIsProcessingAt(pos)
 
     // This is a virtual dep of the info-requesting function. It is bumped whenever the Lean server
