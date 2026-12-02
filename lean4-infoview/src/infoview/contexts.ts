@@ -1,13 +1,7 @@
 import * as React from 'react'
-import { ServerCapabilities, type DocumentUri } from 'vscode-languageserver-protocol'
+import { ServerCapabilities } from 'vscode-languageserver-protocol'
 
-import {
-    defaultInfoviewConfig,
-    InfoviewConfig,
-    LeanDiagnostic,
-    LeanFileProgressProcessingInfo,
-    LeanServerCapabilities,
-} from '@leanprover/infoview-api'
+import { defaultInfoviewConfig, InfoviewConfig, LeanServerCapabilities } from '@leanprover/infoview-api'
 
 import { EditorConnection } from './editorConnection'
 import { ServerVersion } from './serverVersion'
@@ -20,8 +14,6 @@ export const CapabilityContext = React.createContext<ServerCapabilities<LeanServ
 export const VersionContext = React.createContext<ServerVersion | undefined>(undefined)
 
 export const ConfigContext = React.createContext<InfoviewConfig>(defaultInfoviewConfig)
-export const LspDiagnosticsContext = React.createContext<Map<DocumentUri, LeanDiagnostic[]>>(new Map())
-export const ProgressContext = React.createContext<Map<DocumentUri, LeanFileProgressProcessingInfo[]>>(new Map())
 
 /**
  * Certain infoview components and widget instances

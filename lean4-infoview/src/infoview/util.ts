@@ -469,22 +469,27 @@ export function useAsync<T>(fn: (_: AbortSignal) => Promise<T>, deps: React.Depe
     }
 }
 
-/** Like {@link useAsync} but never transitions from `resolved` to `loading` by internally storing
- * the latest `resolved` state and continuing to return it while an update is in flight. The lower
- * amount of re-renders tends to be less visually jarring.
- */
+/** Like {@link useAsync} but never transitions from `resolved` to `loading`
+ * by internally storing the latest `resolved` state
+ * and continuing to return it while an update is in flight.
+ * The lower amount of re-renders tends to be less visually jarring.
+ *
+ * This does transition from `rejected` to `loading`:
+ * past `rejected` states are not stored. */
 export function useAsyncPersistent<T>(
     fn: (_: AbortSignal) => Promise<T>,
     deps: React.DependencyList = [],
 ): AsyncState<T> {
-    const [latestState, setLatestState] = React.useState<T | undefined>(undefined)
-    const state = useAsync(async signal => {
-        const newState = await fn(signal)
-        setLatestState(newState)
-        return newState
-    }, deps)
-    if (state.state === 'loading' && latestState !== undefined) {
-        return { state: 'resolved', value: latestState }
+    const latestRef = React.useRef<AsyncState<T>>()
+    const state = useAsync(fn, deps)
+    if (state.state === 'resolved') {
+        latestRef.current = state
+    }
+    if (state.state === 'rejected') {
+        latestRef.current = undefined
+    }
+    if (state.state === 'loading' && latestRef.current !== undefined) {
+        return latestRef.current
     }
     return state
 }

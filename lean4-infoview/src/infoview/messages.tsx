@@ -6,7 +6,6 @@ import {
     HighlightedMsgEmbed,
     highlightMatches,
     LeanDiagnostic,
-    LeanPublishDiagnosticsParams,
     MessageOrder,
     RpcErrorCode,
     TaggedText,
@@ -15,8 +14,9 @@ import {
 import { getInteractiveDiagnostics, InteractiveDiagnostic } from '@leanprover/infoview-api'
 import { VscodeTextfield } from '@vscode-elements/react-elements'
 import { Details } from './collapsing'
-import { CapabilityContext, ConfigContext, EditorContext, EnvPosContext, LspDiagnosticsContext } from './contexts'
+import { CapabilityContext, ConfigContext, EditorContext, EnvPosContext } from './contexts'
 import { RpcContext, useRpcSessionAtPos } from './rpcSessions'
+import { useLspDiagnostics } from './diagnosticsStore'
 import { InteractiveMessage } from './traceExplorer'
 import {
     addUniqueKeys,
@@ -29,7 +29,6 @@ import {
     useEvent,
     useEventResult,
     usePausableState,
-    useServerNotificationState,
 } from './util'
 
 interface MessageViewProps {
@@ -338,15 +337,15 @@ interface InteractiveDiagBundle {
     tally: DiagnosticTally
 }
 
+const nonSilentDiags = (diags: LeanDiagnostic[]): LeanDiagnostic[] =>
+    diags.filter(diag => diag.isSilent === undefined || !diag.isSilent)
+
 /** Displays all messages for the specified file. Can be paused. */
 export function AllMessages({ uri: uri0 }: { uri: DocumentUri }) {
     const ec = React.useContext(EditorContext)
     const rs0 = useRpcSessionAtPos({ uri: uri0, line: 0, character: 0 })
-    const dc = React.useContext(LspDiagnosticsContext)
     const config = React.useContext(ConfigContext)
-    const diags0 = React.useMemo(() => dc.get(uri0) || [], [dc, uri0]).filter(
-        diag => diag.isSilent === undefined || !diag.isSilent,
-    )
+    const diags0 = useLspDiagnostics(uri0, nonSilentDiags)
 
     const curPos: DocumentPosition | undefined = useEventResult(ec.events.changedCursorLocation, loc =>
         loc ? { uri: loc.uri, ...loc.range.start } : undefined,
@@ -536,21 +535,6 @@ function AllMessagesBody({ uri, messages, tally, setTally, sortOrder, pos }: All
     React.useEffect(() => () => /* Called on unmount. */ setTally(undefined), [setTally])
     if (msgs === undefined) return <>Loading messages...</>
     else return <MessagesList uri={uri} messages={msgs} sortOrder={sortOrder} pos={pos} />
-}
-
-/**
- * Provides a `LspDiagnosticsContext` which stores the latest version of the
- * diagnostics as sent by the publishDiagnostics notification.
- */
-export function WithLspDiagnosticsContext({ children }: React.PropsWithChildren<{}>) {
-    const [allDiags, _0] = useServerNotificationState(
-        'textDocument/publishDiagnostics',
-        new Map<DocumentUri, LeanDiagnostic[]>(),
-        async (params: LeanPublishDiagnosticsParams) => diags => new Map(diags).set(params.uri, params.diagnostics),
-        [],
-    )
-
-    return <LspDiagnosticsContext.Provider value={allDiags}>{children}</LspDiagnosticsContext.Provider>
 }
 
 /** Embeds a non-interactive diagnostic into the type `InteractiveDiagnostic`. */
