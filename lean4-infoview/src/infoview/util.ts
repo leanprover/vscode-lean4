@@ -351,7 +351,9 @@ export function discardMethodNotFound(e: unknown): undefined {
     }
 }
 
-export type AsyncState<T> = { state: 'loading' } | { state: 'resolved'; value: T } | { state: 'rejected'; error: any }
+export type AsyncResponse<T> = { state: 'resolved'; value: T } | { state: 'rejected'; error: unknown }
+
+export type AsyncState<T> = { state: 'loading' } | AsyncResponse<T>
 
 export type AsyncWithTriggerState<T> = { state: 'notStarted' } | AsyncState<T>
 
@@ -525,4 +527,102 @@ export function preventDoubleClickTextSelection(e: React.MouseEvent<HTMLElement,
         return true
     }
     return false
+}
+
+export type AbortableAsyncResponse<T> = AsyncResponse<T> | 'aborted'
+
+export class AsyncDebouncer<T> {
+    private inFlight: AbortController | undefined
+    private debounceTimer: number | undefined
+    private waiters: { resolve: (_: AbortableAsyncResponse<T>) => void; waitForResponse: boolean }[] = []
+
+    /** Schedules the request {@link fn} to be made after a debounce period.
+     * Returns:
+     * - the output of {@link fn} if no later request caused this one to be aborted;
+     * - `'aborted'` if another request is made before {@link fn}
+     *   has responded and {@link waitForResponse} was unset,
+     *   or if {@link dispose} is called;
+     * - the output of the first subsequent non-aborted request
+     *   if {@link waitForResponse} was set.
+     *
+     * Prior requests still in their debounce period are aborted:
+     * their {@link fn} is never run.
+     * Prior requests that passed their debounce period (so are in-flight)
+     * are aborted via their {@link AbortSignal},
+     * except if {@link reuseInFlight} is set. */
+    schedule = (
+        /** Invoked after the debounce period. */
+        fn: (signal: AbortSignal) => Promise<T>,
+        /** Time in milliseconds to wait before invoking {@link fn}. */
+        debounceMs: number,
+        /** If `true` and a prior request is already in flight,
+         * waits for that request's response instead of scheduling a new one. */
+        reuseInFlight = false,
+        /** If `true`, this call only returns `'aborted'` on {@link dispose};
+         * if superseded by another request,
+         * it returns the response to the first subsequent non-aborted request instead. */
+        waitForResponse = false,
+    ) =>
+        new Promise<AbortableAsyncResponse<T>>(resolve => {
+            if (reuseInFlight && this.inFlight) {
+                this.waiters.push({ resolve, waitForResponse })
+                return
+            }
+            this.cancel(false)
+            this.waiters.push({ resolve, waitForResponse })
+            if (debounceMs <= 0) {
+                void this.run(fn)
+            } else {
+                this.debounceTimer = window.setTimeout(() => {
+                    this.debounceTimer = undefined
+                    void this.run(fn)
+                }, debounceMs)
+            }
+        })
+
+    dispose = (): void => {
+        this.cancel(true)
+    }
+
+    private cancel(disposing: boolean): void {
+        if (this.debounceTimer !== undefined) {
+            window.clearTimeout(this.debounceTimer)
+            this.debounceTimer = undefined
+        }
+        if (this.inFlight !== undefined) {
+            this.inFlight.abort()
+            this.inFlight = undefined
+        }
+        const prevWaiters = this.waiters
+        this.waiters = []
+        for (const w of prevWaiters) {
+            if (!disposing && w.waitForResponse) {
+                this.waiters.push(w)
+            } else {
+                w.resolve('aborted')
+            }
+        }
+    }
+
+    private resolveWaiters(resp: AbortableAsyncResponse<T>) {
+        const prevWaiters = this.waiters
+        this.waiters = []
+        for (const w of prevWaiters) w.resolve(resp)
+    }
+
+    private async run(fn: (signal: AbortSignal) => Promise<T>): Promise<void> {
+        const ac = new AbortController()
+        this.inFlight = ac
+
+        try {
+            const value = await fn(ac.signal)
+            if (ac.signal.aborted) return
+            this.inFlight = undefined
+            this.resolveWaiters({ state: 'resolved', value })
+        } catch (error) {
+            if (ac.signal.aborted) return
+            this.inFlight = undefined
+            this.resolveWaiters({ state: 'rejected', error })
+        }
+    }
 }

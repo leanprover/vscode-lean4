@@ -63,16 +63,23 @@ function errorRpcSession(err: string): RpcSessionAtPos {
     }
 }
 
-export function useRpcSessionAtTdpp(pos: TextDocumentPositionParams): RpcSessionAtPos {
+/** Returns a callback that connects to the RPC session at the given position. */
+export function useRpcSessionConnector(): (pos: DocumentPosition) => RpcSessionAtPos {
     const rsc = React.useContext(RpcSessionsContext)
     const cap = React.useContext(CapabilityContext)
-    if (!rsc) return errorRpcSession('no RPC context set')
-    if (!cap) return errorRpcSession('no capability context set')
-    return rsc.connect(pos, cap)
+    return React.useCallback(
+        (pos: DocumentPosition) => {
+            if (!rsc) return errorRpcSession('no RPC context set')
+            if (!cap) return errorRpcSession('no capability context set')
+            return rsc.connect(DocumentPosition.toTdpp(pos), cap)
+        },
+        [rsc, cap],
+    )
 }
 
 export function useRpcSessionAtPos(pos: DocumentPosition): RpcSessionAtPos {
-    return useRpcSessionAtTdpp(DocumentPosition.toTdpp(pos))
+    const connect = useRpcSessionConnector()
+    return connect(pos)
 }
 
 /** @deprecated use {@link useRpcSession} instead */

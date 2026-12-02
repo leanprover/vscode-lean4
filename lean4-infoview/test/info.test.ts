@@ -345,6 +345,185 @@ describe('Info Component', () => {
         test = undefined
     })
 
+    /* Regression test for https://github.com/leanprover/vscode-lean4/issues/785:
+    a programmatic edit causes goals to change, leaving the cursor position unchanged. */
+    it('updates the tactic state after an edit that does not move the cursor', async () => {
+        test = await initTestData({ initialGoalsMode: { reply: mkSimpleGoal('goal a') } })
+
+        await vi.waitFor(
+            () => {
+                expect(test?.infoviewContainer.textContent).toContain('goal a')
+            },
+            { timeout: 500, interval: 10 },
+        )
+
+        await test.applyEdit(
+            [
+                {
+                    range: {
+                        start: { line: 0, character: 0 },
+                        end: { line: 0, character: 0 },
+                    },
+                    text: 'rw [foo]',
+                },
+            ],
+            mkSimpleGoal('goal b'),
+        )
+
+        await vi.waitFor(
+            () => {
+                expect(test?.infoviewContainer.textContent).toContain('goal b')
+                expect(test?.infoviewContainer.textContent).not.toContain('goal a')
+            },
+            { timeout: 500, interval: 10 },
+        )
+    })
+
+    it('re-fetches goals when "Try again." is clicked after an RPC error', async () => {
+        test = await initTestData({
+            initialGoalsMode: {
+                error: Object.assign(new Error('transient server failure'), {
+                    code: RpcErrorCode.InternalError,
+                }),
+            },
+        })
+
+        await vi.waitFor(
+            () => {
+                expect(test?.infoviewContainer.textContent).toContain('transient server failure')
+            },
+            { timeout: 500, interval: 10 },
+        )
+
+        const tryAgainLink = test.infoviewContainer.querySelector<HTMLAnchorElement>('[data-id="info-display-error"] a')
+        expect(tryAgainLink).not.toBeNull()
+        expect(tryAgainLink?.textContent).toContain('Try again.')
+
+        // Server has now recovered; clicking "Try again." should refetch and render the goal.
+        const callsBeforeRetry = test.editor.numGoalCalls()
+        test.editor.goalsMode = { reply: mkSimpleGoal('goal a') }
+        tryAgainLink?.click()
+
+        await vi.waitFor(
+            () => {
+                expect(test?.editor.numGoalCalls()).toBeGreaterThan(callsBeforeRetry)
+                expect(test?.infoviewContainer.textContent).toContain('goal a')
+                expect(test?.infoviewContainer.textContent).not.toContain('Error updating:')
+            },
+            { timeout: 500, interval: 10 },
+        )
+    })
+
+    it('displays goals that arrive over 500ms after header diagnostics', async () => {
+        test = await initTestData({
+            initialGoalsMode: 'suspend',
+            initialDiagnostics: [mkLine1Diagnostic('Building dependencies...')],
+        })
+
+        await vi.waitFor(
+            () => {
+                expect(test?.infoviewContainer.textContent).toContain('Building dependencies...')
+                expect(test?.editor.pendingGoals.some(c => !c.abortSignal?.aborted)).toBe(true)
+            },
+            { timeout: 1500, interval: 10 },
+        )
+
+        const pendingCall = await vi.waitUntil(() => test?.editor.pendingGoals.find(c => !c.abortSignal?.aborted), {
+            timeout: 500,
+            interval: 10,
+        })
+        pendingCall.resolve(mkSimpleGoal('goal a'))
+
+        await vi.waitFor(
+            () => {
+                expect(test?.infoviewContainer.textContent).toContain('goal a')
+            },
+            { timeout: 500, interval: 10 },
+        )
+    })
+
+    it('displays header diagnostics and updates position when moving cursor', async () => {
+        const lakeDiag: LeanDiagnostic = {
+            ...mkLine1Diagnostic('Building dependencies...'),
+            fullRange: {
+                start: { line: 0, character: 0 },
+                end: { line: 100, character: 0 },
+            },
+        }
+        test = await initTestData({
+            initialGoalsMode: 'suspend',
+            initialDiagnostics: [lakeDiag],
+        })
+
+        const statusBarText = () => test?.infoviewContainer.querySelector('[data-id="info-status-summary"]')?.textContent
+
+        // Wait for the 500ms Lake fallback to kick in at the initial cursor position.
+        await vi.waitFor(
+            () => {
+                expect(statusBarText()).toContain('Test.lean:1:0')
+                expect(test?.infoviewContainer.textContent).toContain('Building dependencies...')
+            },
+            { timeout: 1500, interval: 10 },
+        )
+
+        // Move the cursor while Lake is still building.
+        // The display should update to the new position.
+        await test.infoviewApi.changedCursorLocation(locationAt(4, 2))
+        await vi.waitFor(
+            () => {
+                expect(statusBarText()).toContain('Test.lean:5:2')
+                expect(statusBarText()).not.toContain('Test.lean:1:0')
+                expect(test?.infoviewContainer.textContent).toContain('Building dependencies...')
+            },
+            { timeout: 1500, interval: 10 },
+        )
+    })
+
+    it('waits for an in-flight goals request when refreshing a paused state', async () => {
+        test = await initTestData({ initialGoalsMode: { reply: mkSimpleGoal('goal a') } })
+
+        await vi.waitFor(
+            () => {
+                expect(test?.infoviewContainer.textContent).toContain('goal a')
+            },
+            { timeout: 500, interval: 10 },
+        )
+
+        // Pause the infoview.
+        const pauseBtn = test.infoviewContainer.querySelector<HTMLAnchorElement>('[data-id="toggle-paused"]')
+        expect(pauseBtn).not.toBeNull()
+        pauseBtn?.click()
+
+        const refreshBtn = await vi.waitUntil(
+            () => test?.infoviewContainer.querySelector<HTMLAnchorElement>('[data-id="update"]'),
+            { timeout: 500, interval: 10 },
+        )
+
+        // Move the cursor to a new position where the goals request suspends for a while.
+        test.editor.goalsMode = 'suspend'
+        await test.infoviewApi.changedCursorLocation(locationAt(0, 1))
+        await vi.waitUntil(() => test?.editor.pendingGoals.some(c => !c.abortSignal?.aborted), {
+            timeout: 500,
+            interval: 10,
+        })
+
+        // Click "Refresh paused state" while the request is in flight, then let the goals RPC finish.
+        refreshBtn.click()
+        await new Promise(resolve => setTimeout(resolve, 20))
+
+        for (const g of [...test.editor.pendingGoals]) {
+            g.resolve(mkSimpleGoal('goal b'))
+        }
+
+        await vi.waitFor(
+            () => {
+                expect(test?.infoviewContainer.textContent).toContain('goal b')
+                expect(test?.infoviewContainer.textContent).not.toContain('goal a')
+            },
+            { timeout: 500, interval: 10 },
+        )
+    })
+
     it('renders interactive diagnostics instead of LSP diagnostics', async () => {
         test = await initTestData({
             initialDiagnostics: [mkLine1Diagnostic('plain diag')],
@@ -387,7 +566,10 @@ describe('Info Component', () => {
     it('retries automatically on ContentModified without showing an error', async () => {
         test = await initTestData({ initialGoalsMode: 'suspend' })
 
-        const pendingCall = await vi.waitUntil(() => test?.editor.pendingGoals[0], { timeout: 500, interval: 10 })
+        const pendingCall = await vi.waitUntil(() => test?.editor.pendingGoals.find(c => !c.abortSignal?.aborted), {
+            timeout: 500,
+            interval: 10,
+        })
 
         test.editor.goalsMode = { reply: mkSimpleGoal('goal a') }
         pendingCall.reject({ code: RpcErrorCode.ContentModified, message: 'File changed.' })
@@ -405,13 +587,19 @@ describe('Info Component', () => {
     it('aborts and discards out-of-order responses when the cursor moves', async () => {
         test = await initTestData({ initialGoalsMode: 'suspend' })
 
-        const firstCall = await vi.waitUntil(() => test?.editor.pendingGoals[0], { timeout: 500, interval: 10 })
-
-        await test.infoviewApi.changedCursorLocation(locationAt(0, 1))
-        const secondCall = await vi.waitUntil(() => test?.editor.pendingGoals.find(c => c !== firstCall), {
+        const firstCall = await vi.waitUntil(() => test?.editor.pendingGoals.find(c => !c.abortSignal?.aborted), {
             timeout: 500,
             interval: 10,
         })
+
+        await test.infoviewApi.changedCursorLocation(locationAt(0, 1))
+        const secondCall = await vi.waitUntil(
+            () => test?.editor.pendingGoals.find(c => c !== firstCall && !c.abortSignal?.aborted),
+            {
+                timeout: 500,
+                interval: 10,
+            },
+        )
         expect(firstCall.abortSignal?.aborted).toBe(true)
 
         secondCall.resolve(mkSimpleGoal('goal b'))
@@ -477,7 +665,10 @@ describe('Info Component', () => {
         })
 
         // Wait for the initial goals request (started while 'diag 1' was published) to be in flight.
-        await vi.waitUntil(() => test?.editor.pendingGoals[0], { timeout: 500, interval: 10 })
+        await vi.waitUntil(() => test?.editor.pendingGoals.some(c => !c.abortSignal?.aborted), {
+            timeout: 500,
+            interval: 10,
+        })
 
         // While the goals request is still in flight,
         // the server publishes a newer diagnostic on line 1.

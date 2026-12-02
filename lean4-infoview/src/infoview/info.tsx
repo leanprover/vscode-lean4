@@ -1,5 +1,4 @@
 import * as React from 'react'
-import type { Location } from 'vscode-languageserver-protocol'
 
 import {
     getInteractiveDiagnostics,
@@ -20,18 +19,18 @@ import { ConfigContext, EditorContext, EnvPosContext } from './contexts'
 import { GoalsLocation, Locations, LocationsContext } from './goalLocation'
 import { FilteredGoals, goalsToString } from './goals'
 import { lspDiagToInteractive, MessagesList, TallyDisplay, tallyOfDiags } from './messages'
-import { ProgressContext } from './progressStore'
-import { RpcContext, useRpcSessionAtPos } from './rpcSessions'
+import { ProgressContext, type DocProgress } from './progressStore'
+import { RpcContext, useRpcSessionConnector } from './rpcSessions'
 import { useLspDiagnostics } from './diagnosticsStore'
 import { PanelWidgetDisplay } from './userWidget'
 import {
+    AsyncDebouncer,
     basename,
     discardMethodNotFound,
     DocumentPosition,
     mapRpcError,
     PausableProps,
     RangeHelpers,
-    useAsyncWithTrigger,
     useEvent,
     usePausableState,
     withPreventedClickOnTextSelection,
@@ -78,7 +77,9 @@ const InfoStatusBar = React.memo(function InfoStatusBar(props: InfoStatusBarProp
     }
 
     return (
-        <summary style={{ transition: 'color 0.5s ease' }} className={'mv2 pointer non-selectable' + statusColor}>
+        <summary style={{ transition: 'color 0.5s ease' }}
+            className={'mv2 pointer non-selectable' + statusColor}
+            data-id="info-status-summary">
             {locationString}
             {isPinned && !isPaused && ' (pinned)'}
             {!isPinned && isPaused && ' (paused)'}
@@ -450,7 +451,7 @@ function InfoDisplay(props0: InfoDisplayProps & InfoPinnable) {
 
 /** For consistency, we store the fetched info together with its inputs (`pos`, `rpcSess`)
  * so that the displayed state cannot get out of sync by showing an old reply with a new `pos`. */
-type InfoRequestResult = Omit<InfoDisplayProps, 'triggerUpdate'>
+type InfoState = Omit<InfoDisplayProps, 'triggerUpdate'>
 
 function formatFetchError(ex: unknown): string {
     if (typeof ex === 'string') {
@@ -467,77 +468,78 @@ function formatFetchError(ex: unknown): string {
 }
 
 async function fetchInfo(
-    rpcSess: RpcSessionAtPos,
+    connect: (pos: DocumentPosition) => RpcSessionAtPos,
     pos: DocumentPosition,
     lspDiagsHere: LeanDiagnostic[],
+    retryDelayMs: number,
     abortSignal: AbortSignal,
-): Promise<InfoRequestResult | 'retry'> {
-    const goalsReq = getInteractiveGoals(rpcSess, DocumentPosition.toTdpp(pos), { abortSignal })
-    const termGoalReq = getInteractiveTermGoal(rpcSess, DocumentPosition.toTdpp(pos), { abortSignal })
-    const widgetsReq = Widget_getWidgets(rpcSess, pos, { abortSignal }).catch(discardMethodNotFound)
-    const messagesReq = getInteractiveDiagnostics(rpcSess, { start: pos.line, end: pos.line + 1 }, { abortSignal })
-        // fall back to non-interactive diagnostics when lake fails
-        // (see https://github.com/leanprover/vscode-lean4/issues/90)
-        .then(diags => (diags.length === 0 ? lspDiagsHere.map(lspDiagToInteractive) : diags))
+): Promise<InfoState | undefined> {
+    while (!abortSignal.aborted) {
+        const rpcSess = connect(pos)
+        const goalsReq = getInteractiveGoals(rpcSess, DocumentPosition.toTdpp(pos), { abortSignal })
+        const termGoalReq = getInteractiveTermGoal(rpcSess, DocumentPosition.toTdpp(pos), { abortSignal })
+        const widgetsReq = Widget_getWidgets(rpcSess, pos, { abortSignal }).catch(discardMethodNotFound)
+        const messagesReq = getInteractiveDiagnostics(rpcSess, { start: pos.line, end: pos.line + 1 }, { abortSignal })
+            // fall back to non-interactive diagnostics when lake fails
+            // (see https://github.com/leanprover/vscode-lean4/issues/90)
+            .then(diags => (diags.length === 0 ? lspDiagsHere.map(lspDiagToInteractive) : diags))
 
-    try {
-        // NB: it is important to await all reqs at once,
-        // otherwise an exception becomes unhandled if more than one throws.
-        const [goals, termGoal, userWidgets, messages] = await Promise.all([
-            goalsReq,
-            termGoalReq,
-            widgetsReq,
-            messagesReq,
-        ])
-        return {
-            pos,
-            status: 'ready',
-            messages,
-            goals,
-            termGoal,
-            error: undefined,
-            userWidgets: userWidgets?.widgets ?? [],
-            rpcSess,
-        }
-    } catch (ex: any) {
-        if (ex?.code === RpcErrorCode.ContentModified || ex?.code === RpcErrorCode.RpcNeedsReconnect) {
-            // Document has been changed since we made the request,
-            // or we need to reconnect to the RPC session.
-            // Try again.
-            return 'retry'
-        }
-        // When `ex?.code === RpcErrorCode.RequestCancelled`,
-        // we fall through to returning an error below.
-        // - If we were cancelled by the caller, the caller ignores the result.
-        // - We should not be cancelled otherwise, and if that happens it is an error that should be displayed.
-        return {
-            pos,
-            status: 'error',
-            messages: lspDiagsHere.map(lspDiagToInteractive),
-            goals: undefined,
-            termGoal: undefined,
-            error: `Error fetching goals: ${formatFetchError(ex)}`,
-            userWidgets: [],
-            rpcSess,
+        try {
+            // NB: it is important to await all reqs at once,
+            // otherwise an exception becomes unhandled if more than one throws.
+            const [goals, termGoal, userWidgets, messages] = await Promise.all([
+                goalsReq,
+                termGoalReq,
+                widgetsReq,
+                messagesReq,
+            ])
+            return {
+                pos,
+                status: 'ready',
+                messages,
+                goals,
+                termGoal,
+                error: undefined,
+                userWidgets: userWidgets?.widgets ?? [],
+                rpcSess,
+            }
+        } catch (ex: any) {
+            if (ex?.code === RpcErrorCode.ContentModified || ex?.code === RpcErrorCode.RpcNeedsReconnect) {
+                // Document has been changed since we made the request,
+                // or we need to reconnect to the RPC session.
+                // Try again.
+                await new Promise<void>(resolve => { setTimeout(resolve, retryDelayMs) })
+                continue
+            }
+            // When `ex?.code === RpcErrorCode.RequestCancelled`,
+            // we fall through to returning an error below.
+            // - If we were cancelled by the caller, the caller ignores the result.
+            // - We should not be cancelled otherwise, and if that happens it is an error that should be displayed.
+            return {
+                pos,
+                status: 'error',
+                messages: lspDiagsHere.map(lspDiagToInteractive),
+                goals: undefined,
+                termGoal: undefined,
+                error: `Error fetching goals: ${formatFetchError(ex)}`,
+                userWidgets: [],
+                rpcSess,
+            }
         }
     }
+    return undefined
 }
 
-function useIsProcessingAt(p: DocumentPosition): boolean {
-    const progress = React.useContext(ProgressContext)
-    const getSnapshot = () => {
-        const processing = progress.get(p.uri)?.processing
-        if (!processing) return false
-        return processing.some(i => RangeHelpers.contains(i.range, p))
+interface ProgressAtPos {
+    version: number | undefined
+    isProcessing: boolean
+}
+
+function computeProgressAtPos(doc: DocProgress | undefined, pos: DocumentPosition): ProgressAtPos {
+    return {
+        version: doc?.version,
+        isProcessing: doc ? doc.processing.some(i => RangeHelpers.contains(i.range, pos)) : false,
     }
-    const subscribe = React.useCallback(
-        (onStoreChange: () => void) => {
-            const h = progress.changed.on(onStoreChange, p.uri)
-            return () => h.dispose()
-        },
-        [progress, p.uri],
-    )
-    return React.useSyncExternalStore(subscribe, getSnapshot)
 }
 
 function useLspDiagnosticsAt(pos: DocumentPosition, allErrorsOnLine: boolean): LeanDiagnostic[] {
@@ -560,87 +562,13 @@ export type InfoProps = InfoPinnable & { pos: DocumentPosition }
 /** Fetches info from the server and renders an {@link InfoDisplay}. */
 export function Info(props: InfoProps) {
     const config = React.useContext(ConfigContext)
-
+    const progressStore = React.useContext(ProgressContext)
+    const getRpcSession = useRpcSessionConnector()
     const pos = props.pos
-    const rpcSess = useRpcSessionAtPos(pos)
 
     const lspDiagsHere = useLspDiagnosticsAt(pos, config.allErrorsOnLine)
-    const serverIsProcessing = useIsProcessingAt(pos)
 
-    // This is a virtual dep of the info-requesting function. It is bumped whenever the Lean server
-    // indicates that another request should be made. Bumping it dirties the dep state of
-    // `useAsyncWithTrigger` below, causing the `useEffect` lower down in this component to
-    // make the request. We cannot simply call `triggerUpdateCore` because `useAsyncWithTrigger`
-    // does not support reentrancy like that.
-    const [updaterTick, setUpdaterTick] = React.useState<number>(0)
-
-    const [state, triggerUpdateCore] = useAsyncWithTrigger(
-        abortSignal =>
-            new Promise<InfoRequestResult>((resolve, reject) => {
-                // While `lake print-paths` is running, the output of Lake is shown as
-                // info diagnostics on line 1.  However, all RPC requests block until
-                // Lake is finished, so we don't see these diagnostics while Lake is
-                // building. Therefore we show the LSP diagnostics on line 1 if the
-                // server does not respond within half a second.
-                // The same is true for fatal header diagnostics like the stale dependency notification.
-                const isAllHeaderDiags =
-                    lspDiagsHere.length > 0 && lspDiagsHere.every(diag => diag.range.start.line === 0)
-                if (isAllHeaderDiags) {
-                    setTimeout(
-                        () =>
-                            resolve({
-                                pos,
-                                status: 'updating',
-                                messages: lspDiagsHere.map(lspDiagToInteractive),
-                                goals: undefined,
-                                termGoal: undefined,
-                                error: undefined,
-                                userWidgets: [],
-                                rpcSess,
-                            }),
-                        500,
-                    )
-                }
-
-                void fetchInfo(rpcSess, pos, lspDiagsHere, abortSignal).then(outcome => {
-                    if (outcome === 'retry') {
-                        setUpdaterTick(t => t + 1)
-                        reject('retry')
-                        return
-                    }
-                    resolve(outcome)
-                })
-            }),
-        [updaterTick, pos.uri, pos.line, pos.character, rpcSess, serverIsProcessing, lspDiagsHere],
-    )
-
-    // We use a timeout to debounce info requests. Whenever a request is already scheduled
-    // but something happens that warrants a request for newer info, we cancel the old request
-    // and schedule just the new one.
-    const updaterTimeout = React.useRef<number>()
-    const clearUpdaterTimeout = () => {
-        if (updaterTimeout.current) {
-            window.clearTimeout(updaterTimeout.current)
-            updaterTimeout.current = undefined
-        }
-    }
-    const triggerUpdate = React.useCallback(
-        () =>
-            new Promise<void>(resolve => {
-                clearUpdaterTimeout()
-                const tm = window.setTimeout(() => {
-                    void triggerUpdateCore().then(resolve)
-                    updaterTimeout.current = undefined
-                }, config.debounceTime)
-                // Hack: even if the request is cancelled, the promise should resolve so that no `await`
-                // is left waiting forever. We ensure this happens in a simple way.
-                window.setTimeout(resolve, config.debounceTime)
-                updaterTimeout.current = tm
-            }),
-        [triggerUpdateCore, config.debounceTime],
-    )
-
-    const [displayProps, setDisplayProps] = React.useState<InfoDisplayProps>({
+    const [displayState, setDisplayState] = React.useState<InfoState>(() => ({
         pos,
         status: 'updating',
         messages: [],
@@ -648,24 +576,106 @@ export function Info(props: InfoProps) {
         termGoal: undefined,
         error: undefined,
         userWidgets: [],
-        rpcSess,
-        triggerUpdate,
-    })
+        rpcSess: getRpcSession(pos),
+    }))
 
-    // Propagates changes in the state of async info requests to the display props,
-    // and re-requests info if needed.
-    // This effect triggers new requests for info whenever need. It also propagates changes
-    // in the state of the `useAsyncWithTrigger` to the displayed props.
+    const [debouncer] = React.useState(() => new AsyncDebouncer<InfoState | undefined>())
+
+    // Abort in-flight requests and clear timers on unmount.
+    React.useEffect(() => debouncer.dispose, [debouncer])
+
+    const [delayed, setDelayed] = React.useState<{
+        diags: LeanDiagnostic[],
+        uri: string,
+    } | undefined>(undefined)
+
+    const scheduleFetch = React.useCallback(
+        async (debounceMs: number, reuseInFlight: boolean, waitForResponse: boolean) => {
+            const resp = await debouncer.schedule(
+                abortSignal => {
+                    setDisplayState(prev =>
+                        prev.status === 'updating' ? prev : { ...prev, status: 'updating' })
+                    return fetchInfo(getRpcSession, pos, lspDiagsHere, config.debounceTime, abortSignal)
+                },
+                debounceMs,
+                reuseInFlight,
+                waitForResponse,
+            )
+            if (resp === 'aborted') return
+            if (resp.state === 'resolved' && resp.value !== undefined) {
+                setDisplayState(resp.value)
+                setDelayed(undefined)
+            }
+        },
+        [debouncer, getRpcSession, pos, lspDiagsHere, config.debounceTime],
+    )
+
+    const lastProgressRef = React.useRef<ProgressAtPos>({ version: undefined, isProcessing: false })
+
+    // Refetch and update progress state on mount, as well as whenever relevant inputs change.
     React.useEffect(() => {
-        if (state.state === 'notStarted') void triggerUpdate()
-        else if (state.state === 'loading') setDisplayProps(dp => ({ ...dp, status: 'updating' }))
-        else if (state.state === 'resolved') {
-            setDisplayProps({ ...state.value, triggerUpdate })
-        } else if (state.state === 'rejected' && state.error !== 'retry') {
-            // The code inside `useAsyncWithTrigger` may only ever reject with a `retry` exception.
-            console.warn('Unreachable code reached with error: ', state.error)
-        }
-    }, [state, triggerUpdate])
+        lastProgressRef.current = computeProgressAtPos(progressStore.get(pos.uri), pos)
+        void scheduleFetch(config.debounceTime, false, false)
+    }, [scheduleFetch, progressStore, pos, config.debounceTime])
 
-    return <InfoDisplay kind={props.kind} onPin={props.onPin} {...displayProps} />
+    // Subscribe to server progress for `pos.uri`.
+    // Trigger a fetch when the processing state changes.
+    useEvent(
+        progressStore.changed,
+        doc => {
+            const prev = lastProgressRef.current
+            const next = computeProgressAtPos(doc, pos)
+            lastProgressRef.current = next
+            if (!doc) return
+
+            const versionChanged = next.version !== undefined && next.version !== prev.version
+            const processingChanged = next.isProcessing !== prev.isProcessing
+            if (versionChanged || processingChanged) {
+                void scheduleFetch(config.debounceTime, false, false)
+            }
+        },
+        [scheduleFetch, pos, config.debounceTime],
+        pos.uri,
+    )
+
+    // While `lake setup-file` is running,
+    // Lake output is published as info diagnostics whose `fullRange` is the whole file
+    // (so they appear in `lspDiagsHere` at every cursor position).
+    // All RPC requests block until Lake finishes,
+    // so we fall back to showing these LSP diagnostics
+    // if the server does not respond within half a second.
+    const isAllHeaderDiags = lspDiagsHere.length > 0 && lspDiagsHere.every(diag => diag.range.start.line === 0)
+    React.useEffect(() => {
+        setDelayed(undefined)
+        if (displayState.status !== 'updating' || !isAllHeaderDiags) {
+            return
+        }
+        const tm = window.setTimeout(() => setDelayed({ uri: pos.uri, diags: [] }), 500)
+        return () => window.clearTimeout(tm)
+    }, [displayState.status, isAllHeaderDiags, pos.uri])
+
+    if (
+        displayState.status === 'updating' &&
+        delayed &&
+        delayed.uri === pos.uri &&
+        isAllHeaderDiags &&
+        (delayed.diags !== lspDiagsHere || !DocumentPosition.isEqual(displayState.pos, pos))
+    ) {
+        setDisplayState({
+            pos,
+            status: 'updating',
+            messages: lspDiagsHere.map(lspDiagToInteractive),
+            goals: undefined,
+            termGoal: undefined,
+            error: undefined,
+            userWidgets: [],
+            rpcSess: displayState.rpcSess,
+        })
+        setDelayed({ ...delayed, diags: lspDiagsHere })
+    }
+
+    // Provided to `InfoDisplay` for "Try again." and "Refresh paused state." UI actions.
+    const triggerUpdate = React.useCallback(() => scheduleFetch(0, true, true), [scheduleFetch])
+
+    return <InfoDisplay kind={props.kind} onPin={props.onPin} {...displayState} triggerUpdate={triggerUpdate} />
 }
