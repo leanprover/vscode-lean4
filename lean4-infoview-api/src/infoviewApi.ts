@@ -18,9 +18,13 @@ export interface RpcOptions {
     rpcWireFormat?: RpcWireFormat
 }
 
+export type ExtraFoldingRangeOptions = {}
+
 export interface LeanServerCapabilities {
     moduleHierarchyProvider?: ModuleHierarchyOptions
     rpcProvider?: RpcOptions
+    /** Set if the language server supports the `$/lean/extraFoldingRanges` request (Lean 4.39.0 or newer). */
+    extraFoldingRangeProvider?: ExtraFoldingRangeOptions
 }
 
 export type ExpectedTypeVisibility = 'Expanded by default' | 'Collapsed by default' | 'Hidden'
