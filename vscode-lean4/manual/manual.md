@@ -523,6 +523,8 @@ Similar to the [document outline](#document-outline) or the [breadcrumbs bar](#b
 
 Since Lean 4.37.0, Lean also reports a collapsible code block for each proof. The ['Fold All Proofs'](command:lean4.foldAllProofs) command folds all proofs in the focused Lean document. The ['Unfold All Proofs'](command:lean4.unfoldAllProofs) command unfolds them again. When the 'Lean 4: Fold Proofs By Default' setting is enabled, VS Code folds all proofs of a Lean document when you open it.
 
+Since Lean 4.38.0, Lean also reports collapsible code blocks for the code that importers of a module cannot see: private declarations, commands such as `#eval`, and the values of public definitions that are not exposed. In a `module` file, a declaration is private unless it is marked `public` or is in a `public section`. It does not need the `private` keyword. In other files, only declarations with `private` are private. The ['Fold All Private Code'](command:lean4.foldAllPrivate) command folds these code blocks and all proofs, so that only the public API of the module stays visible. When you fold a run of private declarations, its first line stays visible, so that you can see where the private code is. The ['Unfold All Private Code'](command:lean4.unfoldAllPrivate) command unfolds them again. When the 'Lean 4: Fold Private By Default' setting is enabled, VS Code folds all private code of a Lean document when you open it.
+
 <br/>
 
 | ![](images/code-folding.png) | 
