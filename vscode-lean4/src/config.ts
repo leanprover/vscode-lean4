@@ -207,6 +207,10 @@ export function foldProofsByDefault(): boolean {
     return workspace.getConfiguration('lean4').get('foldProofsByDefault', false)
 }
 
+export function foldPrivateByDefault(): boolean {
+    return workspace.getConfiguration('lean4').get('foldPrivateByDefault', false)
+}
+
 export function isRunningTest(): boolean {
     return typeof process.env.LEAN4_TEST_FOLDER === 'string'
 }
