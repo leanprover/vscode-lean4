@@ -13,6 +13,8 @@ export type HighlightMatchesOptions = {}
 
 export type RpcWireFormat = 'v0' | 'v1'
 
+export type SubexprInfoVersion = 'v0' | 'v1'
+
 export interface RpcOptions {
     highlightMatchesProvider?: HighlightMatchesOptions
     rpcWireFormat?: RpcWireFormat
