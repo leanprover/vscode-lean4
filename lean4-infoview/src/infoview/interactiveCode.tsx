@@ -35,7 +35,7 @@ export interface InteractiveTagProps<T, U> extends InteractiveTextComponentProps
 }
 
 export interface InteractiveTaggedTextProps<T, U> extends InteractiveTextComponentProps<U> {
-    InnerTagUi: (_: InteractiveTagProps<T, U>) => JSX.Element
+    InnerTagUi: (_: InteractiveTagProps<T, U>) => React.JSX.Element
 }
 
 // See https://github.com/leanprover/vscode-lean4/pull/500#discussion_r1681001815 for why `any` is used.
@@ -74,7 +74,7 @@ interface TypePopupContentsProps {
  * and then passes the content through to a Markdown renderer
  * (currently `remark`).
  */
-export function Markdown({ contents }: { contents: string }): JSX.Element {
+export function Markdown({ contents }: { contents: string }): React.JSX.Element {
     return (
         <ReactMarkdown
             children={contents}

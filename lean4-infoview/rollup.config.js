@@ -133,7 +133,7 @@ const configs = [
             }),
         ]),
         input: 'src/index.tsx',
-        external: ['react', 'react-dom', 'react/jsx-runtime'],
+        external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
     },
     {
         output: {
@@ -156,6 +156,12 @@ const configs = [
         plugins,
         input: 'src/esm-shims/react-dom.ts',
         external: ['react'],
+    },
+    {
+        output,
+        plugins,
+        input: 'src/esm-shims/react-dom-client.ts',
+        external: ['react', 'react-dom'],
     },
     {
         output,

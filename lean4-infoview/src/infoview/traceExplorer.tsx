@@ -116,7 +116,7 @@ function Trace(traceEmbed: HighlightedTraceEmbed) {
 
 function InteractiveMessageTag({
     tag: embed,
-}: InteractiveTagProps<HighlightedMsgEmbed, HighlightedMsgEmbed>): JSX.Element {
+}: InteractiveTagProps<HighlightedMsgEmbed, HighlightedMsgEmbed>): React.JSX.Element {
     if (embed === 'highlighted') {
         return <span className="highlighted-text"></span>
     }

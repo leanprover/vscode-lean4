@@ -2,7 +2,7 @@ import React from 'react'
 import { HoverState } from './tooltips'
 
 export interface HoverHighlightSettings {
-    ref: React.RefObject<HTMLSpanElement>
+    ref: React.RefObject<HTMLSpanElement | null>
     /**
      * Whether to return the `highlight` CSS class on hover.
      */

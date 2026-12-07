@@ -70,6 +70,7 @@ if (div && script) {
             react: script.getAttribute('data-importmap-react')!,
             'react/jsx-runtime': script.getAttribute('data-importmap-react-jsx-runtime')!,
             'react-dom': script.getAttribute('data-importmap-react-dom')!,
+            'react-dom/client': script.getAttribute('data-importmap-react-dom-client')!,
         }
         loadRenderInfoview(imports, [editorApi, div], async api => {
             const previousState: PersistentInfoviewState | undefined = vscodeApi.getState()

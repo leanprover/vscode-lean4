@@ -42,7 +42,7 @@ export function Details({
     setOpenRef,
     selectable,
     ...props
-}: DetailsProps): JSX.Element {
+}: DetailsProps): React.JSX.Element {
     const [isOpen, setOpen] = React.useState<boolean>(initiallyOpen === undefined ? false : initiallyOpen)
     if (setOpenRef) setOpenRef(setOpen)
     return (

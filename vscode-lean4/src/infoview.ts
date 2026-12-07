@@ -1034,6 +1034,7 @@ export class InfoProvider implements Disposable {
                     data-importmap-react="${this.getLocalPath(`dist/lean4-infoview/react${libPostfix}`)}"
                     data-importmap-react-jsx-runtime="${this.getLocalPath(`dist/lean4-infoview/react-jsx-runtime${libPostfix}`)}"
                     data-importmap-react-dom="${this.getLocalPath(`dist/lean4-infoview/react-dom${libPostfix}`)}"
+                    data-importmap-react-dom-client="${this.getLocalPath(`dist/lean4-infoview/react-dom-client${libPostfix}`)}"
                     ${devScriptAttr}
                     src="${this.getLocalPath('dist/webview.js')}"></script>
             </body>

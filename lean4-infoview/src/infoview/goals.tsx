@@ -481,7 +481,7 @@ export const FilteredGoals = React.memo(function FilteredGoals({
             goals !== undefined,
         )
 
-        const setOpenRef = React.useRef<React.Dispatch<React.SetStateAction<boolean>>>()
+        const setOpenRef = React.useRef<React.Dispatch<React.SetStateAction<boolean>>>(undefined)
         useEvent(
             ec.events.requestedAction,
             _ => {

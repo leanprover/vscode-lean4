@@ -71,7 +71,7 @@ export function Tooltip(props_: TooltipProps) {
 }
 
 export interface ToggleableTooltip {
-    tooltip: JSX.Element
+    tooltip: React.JSX.Element
     tooltipDisplayed: boolean
     setTooltipDisplayed: (tooltipDisplayed: boolean) => void
     onClick: () => void
@@ -83,7 +83,7 @@ export interface ToggleableTooltip {
  * The tooltip is hidden when a click is made anywhere (on or outside the tooltip).
  */
 export function useToggleableTooltip(
-    ref: React.RefObject<HTMLSpanElement>,
+    ref: React.RefObject<HTMLSpanElement | null>,
     tooltipChildren: React.ReactNode,
 ): ToggleableTooltip {
     const [anchor, setAnchor] = React.useState<HTMLSpanElement | null>(null)
@@ -153,7 +153,7 @@ export interface HoverTooltip {
     onPointerDown: (e: React.PointerEvent<HTMLSpanElement>) => void
     onPointerOver: (e: React.PointerEvent<HTMLSpanElement>) => void
     onPointerOut: (e: React.PointerEvent<HTMLSpanElement>) => void
-    tooltip: JSX.Element
+    tooltip: React.JSX.Element
 }
 
 /** Provides handlers to show a tooltip when the children of a component are hovered over or clicked.
@@ -163,7 +163,7 @@ export interface HoverTooltip {
  * which is to pin the tooltip open.
  */
 export function useHoverTooltip(
-    ref: React.RefObject<HTMLSpanElement>,
+    ref: React.RefObject<HTMLSpanElement | null>,
     tooltipChildren: React.ReactNode,
     guardedOnClick?: (
         e: React.MouseEvent<HTMLSpanElement, MouseEvent>,
@@ -204,7 +204,7 @@ export function useHoverTooltip(
     const isWithinHoverable = (el: EventTarget) => ref.current && el instanceof Node && ref.current.contains(el)
 
     // We use timeouts for debouncing hover events.
-    const timeout = React.useRef<number>()
+    const timeout = React.useRef<number>(undefined)
     const clearTimeout = () => {
         if (timeout.current) {
             window.clearTimeout(timeout.current)
