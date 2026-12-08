@@ -18,6 +18,7 @@ This manual covers how to interact with the most recent version of Lean 4 using 
     - [Hovers](#hovers)
     - [Auto-completion](#auto-completion)
     - [Code actions](#code-actions)
+    - [Formatting](#formatting)
     = [Inlay hints](#inlay-hints)
     - [Occurrence highlighting](#occurrence-highlighting)
     - [Semantic highlighting](#semantic-highlighting)
@@ -104,6 +105,8 @@ The specific commands that are provided by the Lean 4 VS Code extension are desc
 When any text document is open, VS Code displays a ∀-symbol in the top right of the currently focused document. Clicking this symbol will open the command menu of the Lean 4 VS Code extension. 
 
 The command menu displays all commands that are provided by the Lean 4 VS Code extension and that can be applied in the current context. Specifically, when no Lean 4 document has been selected yet, it will only display commands that do not need an associated Lean 4 document, whereas it will display all commands once a Lean 4 document has been selected once.
+
+The command menu also contains some commands of VS Code that are useful for Lean, for example the [workspace symbol search](#workspace-symbol-search). The command menu shows these commands with titles of the Lean 4 VS Code extension, for example 'Find Identifier in Workspace…'.
 
 To hide the ∀-symbol in the top right of the currently focused document when no Lean 4 document has been selected yet, the 'Lean 4: Always Show Title Bar Menu' setting can be disabled.
 
@@ -246,7 +249,7 @@ The Unicode input mechanism has several configuration options:
 | :--: | 
 | *Hover for Unicode symbol displaying all abbreviation identifiers* |
 
-To use Unicode symbols outside of text editors - for example in the search bar, find widget or settings - a symbol picker is available. The ['Input: Find Unicode Symbol...'](command:lean4.input.findSymbol) command can be used from the [command menu](#command-menu) or the [command palette](#command-palette). After selecting a symbol, a second dialog allows choosing between copying the symbol to the clipboard and inserting it into the active text editor.
+To use Unicode symbols outside of text editors - for example in the search bar, find widget or settings - a symbol picker is available. The ['Input: Find Unicode Symbol...'](command:lean4.input.findSymbol) command can be used from the 'Search…' submenu of the [command menu](#command-menu) or the [command palette](#command-palette). After selecting a symbol, a second dialog allows choosing between copying the symbol to the clipboard and inserting it into the active text editor.
 
 There are also two direct commands that skip the second dialog:
 - ['Input: Insert Unicode Symbol...'](command:lean4.input.insertSymbol) inserts the chosen symbol directly into the active text editor. It is bound to `Ctrl+Alt+\` (`Cmd+Alt+\`) when a text editor is focused.
@@ -422,7 +425,7 @@ Code actions are a mechanism for Lean to suggest changes to the code. When a cod
 
 For example, the built-in `#guard_msgs` command can be used to test that a declaration produces a specific [diagnostic](#errors-warnings-and-information), e.g. `/-- info: 2 -/ #guard_msgs (info) in #eval 1` produces ```❌️ Docstring on `#guard_msgs` does not match generated message: info: 1```. When positioning the text cursor in the `#guard_msgs` line, a light bulb will pop up with an entry to replace the documentation above `#guard_msgs` with the actual output.
 
-Similarly, when Lean displays an 'unknown identifier' error, code actions are provided to add an import that makes the given identifier available or to change the identifier to a similarly-named one from the environment. A source action is also available to import modules for all unambiguous unknown identifiers in the file at once.
+Similarly, when Lean displays an 'unknown identifier' error, code actions are provided to add an import that makes the given identifier available or to change the identifier to a similarly-named one from the environment. A source action is also available to import modules for all unambiguous unknown identifiers in the file at once. To apply this source action, use the ['Import All Unambiguous Unknown Identifiers'](command:lean4.importAllUnknownIdentifiers) command in the 'File Actions…' submenu of the [command menu](#command-menu). The 'Organize Imports' command of VS Code (`Shift+Alt+O`, on macOS `Shift+Option+O`) applies the same source action.
 
 The [Batteries](https://github.com/leanprover-community/batteries) library also provides some additional useful code actions, for example:
 - Typing `instance : <class> := _` will offer to generate a skeleton to implement an instance for `<class>`.
@@ -434,6 +437,12 @@ The [Batteries](https://github.com/leanprover-community/batteries) library also 
 | ![](images/code-action.png) | 
 | :--: | 
 | *Code action for `#guard_msgs` command* |
+
+### Formatting
+
+If the Lean version of a project has a formatter, the ['Format Document'](command:lean4.formatDocument) command formats the focused Lean document. The command is available in the [command menu](#command-menu) and the [command palette](#command-palette). It does the same as the 'Format Document' command of VS Code.
+
+If the Lean version of the project has no formatter, the command menu does not show the command.
 
 ### Signature help
 
@@ -483,7 +492,7 @@ Whether these different kinds of syntax and semantic highlighting are actually d
 
 ### Go to symbol
 
-Using the ['Go to Symbol in Editor'](command:workbench.action.gotoSymbol) command that can be called by pressing `Ctrl+Shift+O` (`Cmd+Shift+O`), all the declarations, namespaces and sections of the current Lean document can be displayed and navigated by typing in the name of the respective identifier, clicking or using the arrow keys. Typing `:` will group all declarations, all sections and all namespaces.
+Using the ['Go to Symbol in Editor'](command:workbench.action.gotoSymbol) command that can be called by pressing `Ctrl+Shift+O` (`Cmd+Shift+O`), all the declarations, namespaces and sections of the current Lean document can be displayed and navigated by typing in the name of the respective identifier, clicking or using the arrow keys. Typing `:` will group all declarations, all sections and all namespaces. The same command is available as ['Find Identifier in Editor…'](command:lean4.findIdentifierInEditor) in the 'Search…' submenu of the [command menu](#command-menu).
 
 <br/>
 
@@ -521,7 +530,7 @@ When hovering over the left column of a Lean document editor that contains the l
 
 Similar to the [document outline](#document-outline) or the [breadcrumbs bar](#breadcrumbs), collapsible code blocks can be used to gain an overview over a Lean document and quickly navigate it, e.g. by using the ['Fold All'](command:editor.foldAll) command or the `Ctrl+K Ctrl+0` (`Cmd+K Cmd+0`) [chord](#chords) to collapse all code blocks and later using the ['Unfold All'](command:editor.unfoldAll) command or the `Ctrl+K Ctrl+J` chord to unfold all code blocks again.
 
-Since Lean 4.37.0, Lean also reports a collapsible code block for each proof. The ['Fold All Proofs'](command:lean4.foldAllProofs) command folds all proofs in the focused Lean document. The ['Unfold All Proofs'](command:lean4.unfoldAllProofs) command unfolds them again. When the 'Lean 4: Fold Proofs By Default' setting is enabled, VS Code folds all proofs of a Lean document when you open it.
+Since Lean 4.37.0, Lean also reports a collapsible code block for each proof. The ['Fold All Proofs'](command:lean4.foldAllProofs) command folds all proofs in the focused Lean document. The ['Unfold All Proofs'](command:lean4.unfoldAllProofs) command unfolds them again. Both commands are available in the 'File Actions…' submenu of the [command menu](#command-menu). When the 'Lean 4: Fold Proofs By Default' setting is enabled, VS Code folds all proofs of a Lean document when you open it.
 
 <br/>
 
@@ -593,7 +602,7 @@ The ['References: Find All References'](command:references-view.findReferences) 
 
 ### Workspace symbol search
 
-Using the ['Go to Symbol in Workspace…'](command:workbench.action.showAllSymbols) command that can be triggered using `Ctrl+T` (`Cmd+T`) or via `Ctrl+P` (`Cmd+P`) and then entering a `#` symbol will open a search panel. Typing identifiers into this search panel will perform a fuzzy search over all available identifiers in the current Lean project. Clicking an identifier or selecting one using the arrow keys and `Enter` will jump to the place in the code where the identifier was declared. Doing so is typically more efficient than using a plain-text search because it will not yield any false-positives.
+Using the ['Go to Symbol in Workspace…'](command:workbench.action.showAllSymbols) command that can be triggered using `Ctrl+T` (`Cmd+T`) or via `Ctrl+P` (`Cmd+P`) and then entering a `#` symbol will open a search panel. Typing identifiers into this search panel will perform a fuzzy search over all available identifiers in the current Lean project. Clicking an identifier or selecting one using the arrow keys and `Enter` will jump to the place in the code where the identifier was declared. Doing so is typically more efficient than using a plain-text search because it will not yield any false-positives. The same command is available as ['Find Identifier in Workspace…'](command:lean4.findIdentifierInWorkspace) in the 'Search…' submenu of the [command menu](#command-menu).
 
 <br/>
 
@@ -630,7 +639,7 @@ By clicking on the third icon button in the top right of the search view that co
 
 ### Module hierarchy
 
-In a Lean file, pressing `Alt+Shift+M` to execute the ['Module Hierarchy: Show Imports'](command:lean4.leanModuleHierarchy.showModuleHierarchy) command will display a tree with the Lean module for the current file at its root and its imports as children of the root. The full import tree can be navigated using this view. Pressing `Alt+Shift+N` to execute the ['Module Hierarchy: Show Inverse Module Hierarchy'](command:lean4.leanModuleHierarchy.showInverseModuleHierarchy) will instead display a tree with the Lean module for the current file at its root and all files where it is imported as children of the root. The full inverted import tree can be navigated using this view.
+In a Lean file, pressing `Alt+Shift+M` to execute the ['Module Hierarchy: Show Imports'](command:lean4.leanModuleHierarchy.showModuleHierarchy) command will display a tree with the Lean module for the current file at its root and its imports as children of the root. The full import tree can be navigated using this view. Pressing `Alt+Shift+N` to execute the ['Module Hierarchy: Show Inverse Module Hierarchy'](command:lean4.leanModuleHierarchy.showInverseModuleHierarchy) will instead display a tree with the Lean module for the current file at its root and all files where it is imported as children of the root. The full inverted import tree can be navigated using this view. Both commands are also available in the 'File Actions…' submenu of the [command menu](#command-menu) and in the right-click context menu of a Lean file.
 
 For Lean modules that use the `module` keyword, the module hierarchy will also display the various import modifiers that can be used together with the `module` keyword.
 
@@ -648,7 +657,7 @@ The ['Copy Module Name'](command:lean4.copyModuleName) command copies the Lean m
 
 ### Go to file
 
-Using the ['Go to File'](command:workbench.action.quickOpen) command by pressing `Ctrl+P` (`Cmd+P`) brings up a search prompt that allows for typing in a file name to open and focus. It can be used to quickly navigate files using the keyboard.
+Using the ['Go to File'](command:workbench.action.quickOpen) command by pressing `Ctrl+P` (`Cmd+P`) brings up a search prompt that allows for typing in a file name to open and focus. It can be used to quickly navigate files using the keyboard. The same command is available as ['Find File in Workspace…'](command:lean4.findFileInWorkspace) in the 'Search…' submenu of the [command menu](#command-menu).
 
 To use this feature, the Lean project folder must first be opened in VS Code using the ['File: Open Folder…'](command:workbench.action.files.openFolder) command that can be accessed via 'File' > 'Open Folder…' or using the `Ctrl+K Ctrl+O` (`Cmd+K Cmd+O`) [chord](#chords).
 
@@ -791,7 +800,7 @@ This section covers how to find definitions and theorems in key Lean libraries l
 
 ### LoogleView
 
-[Loogle](https://loogle.lean-lang.org/), a search engine for definitions and theorems in Lean's standard library and a recent version of [Mathlib](https://github.com/leanprover-community/mathlib4), can be accessed from within VS Code using the ['Loogle: Search'](command:lean4.loogle.search) command. It can be called using the `Ctrl+K Ctrl+S` (`Cmd+K Cmd+S`) [chord](#chords), from the right click context menu in a Lean file, using the [command palette](#command-palette) or directly from the [command menu](#command-menu). The LoogleView can always be closed using `Escape`.
+[Loogle](https://loogle.lean-lang.org/), a search engine for definitions and theorems in Lean's standard library and a recent version of [Mathlib](https://github.com/leanprover-community/mathlib4), can be accessed from within VS Code using the ['Loogle: Search'](command:lean4.loogle.search) command. It can be called using the `Ctrl+K Ctrl+S` (`Cmd+K Cmd+S`) [chord](#chords), from the right click context menu in a Lean file, using the [command palette](#command-palette) or from the 'Search…' submenu of the [command menu](#command-menu). The LoogleView can always be closed using `Escape`.
 
 When selecting text in a text editor before calling ['Loogle: Search'](command:lean4.loogle.search), Loogle will immediately search for the selected text. The input field supports the same [Unicode input](#unicode-input) as the text editor when editing Lean files. Clicking the magnifier icon or pressing `Enter` will search for the given query. Clicking the arrow icons or using the up and down arrow keys will cycle through past queries. The query syntax supported by Loogle is described in the LoogleView itself.
 
@@ -831,7 +840,7 @@ All setup warnings can be disabled using the 'Lean 4: Show Setup Warnings' setti
 
 ### Collecting setup information
 
-Executing the ['Troubleshooting: Show Setup Information'](command:lean4.troubleshooting.showSetupInformation) command from the [command palette](#command-palette) or the [command menu](#command-menu) will collect information about the user's setup in the context of the last focused Lean 4 file and display it. It includes the following information:
+Executing the ['Troubleshooting: Show Setup Information'](command:lean4.troubleshooting.showSetupInformation) command from the [command palette](#command-palette) or the 'Troubleshooting…' submenu of the [command menu](#command-menu) will collect information about the user's setup in the context of the last focused Lean 4 file and display it. It includes the following information:
 1. Operating system
 1. CPU architecture
 1. CPU model
@@ -855,7 +864,7 @@ The output is formatted using Markdown and will produce a nicely rendered output
 
 ### Output view
 
-When Lean produces errors while interacting with a file or when an external command is executed, these errors and all external command output are displayed in the 'Lean: Editor' output view, which can be helpful to diagnose issues. It can be opened using the ['Troubleshooting: Show Output'](command:lean4.troubleshooting.showOutput) command from the [command palette](#command-palette) or the [command menu](#command-menu).
+When Lean produces errors while interacting with a file or when an external command is executed, these errors and all external command output are displayed in the 'Lean: Editor' output view, which can be helpful to diagnose issues. It can be opened using the ['Troubleshooting: Show Output'](command:lean4.troubleshooting.showOutput) command from the [command palette](#command-palette) or the 'Troubleshooting…' submenu of the [command menu](#command-menu).
 
 <br/>
 
