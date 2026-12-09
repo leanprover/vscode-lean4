@@ -828,6 +828,36 @@
                 "category": "Lean 4",
                 "title": "Unfold All Proofs",
                 "description": "Unfolds all proofs in the focused Lean file. Requires Lean 4.37.0 or newer."
+            },
+            {
+                "command": "lean4.findIdentifierInWorkspace",
+                "category": "Lean 4",
+                "title": "Find Identifier in Workspace…",
+                "description": "Opens a dialog to search all identifiers of the current Lean project. Same as the 'Go to Symbol in Workspace…' command of VS Code."
+            },
+            {
+                "command": "lean4.findIdentifierInEditor",
+                "category": "Lean 4",
+                "title": "Find Identifier in Editor…",
+                "description": "Opens a dialog to search all declarations, namespaces and sections of the focused Lean file. Same as the 'Go to Symbol in Editor…' command of VS Code."
+            },
+            {
+                "command": "lean4.findFileInWorkspace",
+                "category": "Lean 4",
+                "title": "Find File in Workspace…",
+                "description": "Opens a dialog to search all files of the folder that is open in VS Code. Same as the 'Go to File…' command of VS Code."
+            },
+            {
+                "command": "lean4.formatDocument",
+                "category": "Lean 4",
+                "title": "Format Document",
+                "description": "Formats the focused Lean file. Same as the 'Format Document' command of VS Code. Requires a Lean version with a formatter."
+            },
+            {
+                "command": "lean4.importAllUnknownIdentifiers",
+                "category": "Lean 4",
+                "title": "Import All Unambiguous Unknown Identifiers",
+                "description": "Adds imports for all unknown identifiers in the focused Lean file that exactly one module provides. Same as the 'Organize Imports' command of VS Code."
             }
         ],
         "languages": [
@@ -1016,6 +1046,26 @@
                 },
                 {
                     "command": "lean4.unfoldAllProofs",
+                    "when": "lean4.isLeanFeatureSetActive"
+                },
+                {
+                    "command": "lean4.findIdentifierInWorkspace",
+                    "when": "lean4.isLeanFeatureSetActive"
+                },
+                {
+                    "command": "lean4.findIdentifierInEditor",
+                    "when": "lean4.isLeanFeatureSetActive"
+                },
+                {
+                    "command": "lean4.findFileInWorkspace",
+                    "when": "lean4.isLeanFeatureSetActive"
+                },
+                {
+                    "command": "lean4.formatDocument",
+                    "when": "lean4.isLeanFeatureSetActive"
+                },
+                {
+                    "command": "lean4.importAllUnknownIdentifiers",
                     "when": "lean4.isLeanFeatureSetActive"
                 },
                 {
@@ -1339,44 +1389,39 @@
                     "group": "3_infoview@1"
                 },
                 {
-                    "command": "lean4.input.findSymbol",
-                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
-                    "group": "4_search@1"
+                    "command": "lean4.formatDocument",
+                    "when": "editorLangId == lean4 && editorHasDocumentFormattingProvider",
+                    "group": "4_format@1"
                 },
                 {
-                    "command": "lean4.loogle.search",
+                    "submenu": "lean4.titlebar.search",
                     "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
-                    "group": "4_search@2"
+                    "group": "5_actions@1"
                 },
                 {
-                    "command": "lean4.troubleshooting.showTroubleshootingGuide",
-                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
-                    "group": "5_troubleshooting@1"
-                },
-                {
-                    "command": "lean4.troubleshooting.showOutput",
-                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
-                    "group": "5_troubleshooting@2"
-                },
-                {
-                    "command": "lean4.troubleshooting.showSetupInformation",
-                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
-                    "group": "5_troubleshooting@3"
-                },
-                {
-                    "submenu": "lean4.titlebar.versions",
-                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
-                    "group": "6_versions@1"
+                    "submenu": "lean4.titlebar.fileActions",
+                    "when": "lean4.isLeanFeatureSetActive",
+                    "group": "5_actions@2"
                 },
                 {
                     "submenu": "lean4.titlebar.projectActions",
                     "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
-                    "group": "7_projectActions@1"
+                    "group": "5_actions@3"
+                },
+                {
+                    "submenu": "lean4.titlebar.versions",
+                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
+                    "group": "5_actions@4"
+                },
+                {
+                    "submenu": "lean4.titlebar.troubleshooting",
+                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
+                    "group": "6_help@1"
                 },
                 {
                     "submenu": "lean4.titlebar.documentation",
                     "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
-                    "group": "8_documentation@1"
+                    "group": "6_help@2"
                 },
                 {
                     "command": "lean4.redisplaySetupError",
@@ -1470,6 +1515,77 @@
                     "command": "lean4.project.selectProjectToolchain",
                     "when": "lean4.isLeanFeatureSetActive",
                     "group": "3_projectToolchains@1"
+                }
+            ],
+            "lean4.titlebar.search": [
+                {
+                    "command": "lean4.findFileInWorkspace",
+                    "when": "lean4.isLeanFeatureSetActive",
+                    "group": "1_workspace@1"
+                },
+                {
+                    "command": "lean4.findIdentifierInWorkspace",
+                    "when": "lean4.isLeanFeatureSetActive",
+                    "group": "1_workspace@2"
+                },
+                {
+                    "command": "lean4.findIdentifierInEditor",
+                    "when": "editorLangId == lean4",
+                    "group": "1_workspace@3"
+                },
+                {
+                    "command": "lean4.loogle.search",
+                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
+                    "group": "2_other@1"
+                },
+                {
+                    "command": "lean4.input.findSymbol",
+                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
+                    "group": "2_other@2"
+                }
+            ],
+            "lean4.titlebar.fileActions": [
+                {
+                    "command": "lean4.foldAllProofs",
+                    "when": "editorLangId == lean4",
+                    "group": "1_fold@1"
+                },
+                {
+                    "command": "lean4.unfoldAllProofs",
+                    "when": "editorLangId == lean4",
+                    "group": "1_fold@2"
+                },
+                {
+                    "command": "lean4.leanModuleHierarchy.showModuleHierarchy",
+                    "when": "lean4.isLeanFeatureSetActive",
+                    "group": "2_moduleHierarchy@1"
+                },
+                {
+                    "command": "lean4.leanModuleHierarchy.showInverseModuleHierarchy",
+                    "when": "lean4.isLeanFeatureSetActive",
+                    "group": "2_moduleHierarchy@2"
+                },
+                {
+                    "command": "lean4.importAllUnknownIdentifiers",
+                    "when": "editorLangId == lean4 && supportedCodeAction =~ /source\\.organizeImports/",
+                    "group": "3_edit@1"
+                }
+            ],
+            "lean4.titlebar.troubleshooting": [
+                {
+                    "command": "lean4.troubleshooting.showTroubleshootingGuide",
+                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
+                    "group": "1_troubleshooting@1"
+                },
+                {
+                    "command": "lean4.troubleshooting.showOutput",
+                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
+                    "group": "1_troubleshooting@2"
+                },
+                {
+                    "command": "lean4.troubleshooting.showSetupInformation",
+                    "when": "config.lean4.alwaysShowTitleBarMenu || lean4.isLeanFeatureSetActive",
+                    "group": "1_troubleshooting@3"
                 }
             ],
             "lean4.titlebar.documentation": [
@@ -1734,6 +1850,18 @@
             {
                 "id": "lean4.titlebar.projectActions",
                 "label": "Project Actions…"
+            },
+            {
+                "id": "lean4.titlebar.search",
+                "label": "Search…"
+            },
+            {
+                "id": "lean4.titlebar.fileActions",
+                "label": "File Actions…"
+            },
+            {
+                "id": "lean4.titlebar.troubleshooting",
+                "label": "Troubleshooting…"
             },
             {
                 "id": "lean4.titlebar.documentation",

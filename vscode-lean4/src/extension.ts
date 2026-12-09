@@ -138,6 +138,23 @@ function activateAlwaysEnabledFeatures(context: ExtensionContext): AlwaysEnabled
         commands.registerCommand('lean4.copyModuleName', async (uri?: Uri | undefined) => await copyModuleName(uri)),
     )
 
+    // VS Code accepts a command in a menu of an extension only if the command is in its menu registry,
+    // and it always shows the title of the command. Thus, we wrap these built-in commands
+    // to show them in the command menu with a title that describes what they do for Lean.
+    // Each built-in command acts on the active editor.
+    const builtInCommandWrappers: [string, string][] = [
+        ['lean4.findIdentifierInWorkspace', 'workbench.action.showAllSymbols'],
+        ['lean4.findIdentifierInEditor', 'workbench.action.gotoSymbol'],
+        ['lean4.findFileInWorkspace', 'workbench.action.quickOpen'],
+        ['lean4.formatDocument', 'editor.action.formatDocument'],
+        // The language server provides 'Import all unambiguous unknown identifiers'
+        // as its only `source.organizeImports` code action.
+        ['lean4.importAllUnknownIdentifiers', 'editor.action.organizeImports'],
+    ]
+    for (const [wrapper, builtInCommand] of builtInCommandWrappers) {
+        context.subscriptions.push(commands.registerCommand(wrapper, () => commands.executeCommand(builtInCommand)))
+    }
+
     context.subscriptions.push(
         commands.registerCommand('lean4.docs.showSetupGuide', () =>
             commands.executeCommand('workbench.action.openWalkthrough', 'leanprover.lean4#lean4.welcome', false),
