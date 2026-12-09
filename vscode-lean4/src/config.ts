@@ -171,6 +171,10 @@ export function getInfoViewMessageOrder(): 'Sort by proximity to text cursor' | 
     return workspace.getConfiguration('lean4.infoview').get('messageOrder', 'Sort by proximity to text cursor')
 }
 
+export function getInfoViewHighlightSyntax(): boolean {
+    return workspace.getConfiguration('lean4.infoview').get('highlightSyntax', true)
+}
+
 export function shouldShowSetupWarnings(): boolean {
     return workspace.getConfiguration('lean4').get('showSetupWarnings', true)
 }

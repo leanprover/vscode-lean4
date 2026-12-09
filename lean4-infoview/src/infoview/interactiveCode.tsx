@@ -17,7 +17,7 @@ import { Light as SyntaxHighlighter } from 'react-syntax-highlighter'
 import rehypeMathjax from 'rehype-mathjax'
 import remarkMath from 'remark-math'
 import { Location } from 'vscode-languageserver-protocol'
-import { EditorContext } from './contexts'
+import { ConfigContext, EditorContext } from './contexts'
 import { GoalsLocation, LocationsContext, SelectableLocationSettings, useSelectableLocation } from './goalLocation'
 import { useHoverHighlight } from './hoverHighlight'
 import { useRpcSession } from './rpcSessions'
@@ -366,8 +366,9 @@ export type InteractiveCodeProps = InteractiveTextComponentProps<HighlightedSube
 
 /** Displays a {@link CodeWithInfos} obtained via RPC from the Lean server. */
 export function InteractiveCode(props: InteractiveCodeProps) {
+    const config = React.useContext(ConfigContext)
     const ref = React.useRef<HTMLSpanElement>(null)
-    useSyntaxHighlighting(ref, props.fmt)
+    useSyntaxHighlighting(ref, props.fmt, config.highlightSyntax)
     if ('text' in props.fmt && props.fmt.text === '') {
         // Avoid creating empty spans
         return <></>

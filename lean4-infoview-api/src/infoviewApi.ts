@@ -40,6 +40,7 @@ export interface InfoviewConfig {
     hideLetValues: boolean
     showTooltipOnHover: boolean
     messageOrder: MessageOrder
+    highlightSyntax: boolean
 }
 
 /**
@@ -164,6 +165,7 @@ export const defaultInfoviewConfig: InfoviewConfig = {
     hideLetValues: false,
     showTooltipOnHover: true,
     messageOrder: 'Sort by proximity to text cursor',
+    highlightSyntax: true,
 }
 
 export type InfoviewActionKind =

@@ -46,6 +46,7 @@ import {
     getInfoViewShowGoalNames,
     getInfoViewShowTooltipOnHover,
     getInfoViewStyle,
+    getInfoViewHighlightSyntax,
     minIfProd,
     prodOrDev,
 } from './config'
@@ -199,6 +200,9 @@ export class InfoProvider implements Disposable {
             await workspace
                 .getConfiguration('lean4.infoview')
                 .update('messageOrder', config.messageOrder, ConfigurationTarget.Global)
+            await workspace
+                .getConfiguration('lean4.infoview')
+                .update('highlightSyntax', config.highlightSyntax, ConfigurationTarget.Global)
         },
         startClientRequest: async (uri: string, method: string, params: any): Promise<number> => {
             const extUri = parseExtUri(uri)
@@ -857,6 +861,7 @@ export class InfoProvider implements Disposable {
             hideLetValues: getInfoViewHideLetValues(),
             showTooltipOnHover: getInfoViewShowTooltipOnHover(),
             messageOrder: getInfoViewMessageOrder(),
+            highlightSyntax: getInfoViewHighlightSyntax(),
         })
     }
 
