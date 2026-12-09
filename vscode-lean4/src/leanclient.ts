@@ -39,6 +39,7 @@ import {
     LeanServerCapabilities,
     RpcWireFormat,
     ServerStoppedReason,
+    SubexprInfoVersion,
 } from '@leanprover/infoview-api'
 import {
     allowedLoggingMethods,
@@ -102,12 +103,14 @@ function logConfig(): LogConfig | undefined {
 interface LeanClientCapabilties {
     incrementalDiagnosticSupport?: boolean
     silentDiagnosticSupport?: boolean
+    subexprInfoVersion?: SubexprInfoVersion
     rpcWireFormat?: RpcWireFormat
 }
 
 const leanClientCapabilities: LeanClientCapabilties = {
     incrementalDiagnosticSupport: true,
     silentDiagnosticSupport: true,
+    subexprInfoVersion: 'v1',
     rpcWireFormat: 'v1',
 }
 
