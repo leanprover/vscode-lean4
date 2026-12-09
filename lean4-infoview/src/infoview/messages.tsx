@@ -391,7 +391,7 @@ export function AllMessages({ uri: uri0 }: { uri: DocumentUri }) {
         }
     }, [iDiags, isPaused])
 
-    const setOpenRef = React.useRef<React.Dispatch<React.SetStateAction<boolean>>>()
+    const setOpenRef = React.useRef<React.Dispatch<React.SetStateAction<boolean>>>(undefined)
     useEvent(
         ec.events.requestedAction,
         _ => {

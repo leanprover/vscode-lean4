@@ -207,7 +207,7 @@ export interface PausableProps {
  *
  * To pause child components, `startPaused` can be passed in their props.
  */
-export function usePausableState<T>(startPaused: boolean, t: T): [PausableProps, T, React.MutableRefObject<T>] {
+export function usePausableState<T>(startPaused: boolean, t: T): [PausableProps, T, React.RefObject<T>] {
     const [isPaused, setPaused] = React.useState<boolean>(startPaused)
     const old = React.useRef<T>(t)
     if (!isPaused) old.current = t
@@ -255,7 +255,9 @@ export const LogicalDomContext = React.createContext<LogicalDomStorage>({ regist
  *
  * Additionally, any component which introduces a portal MUST call `registerDescendant` in the
  * {@link LogicalDomContext} with a ref to the portalled component (B in the example). */
-export function useLogicalDomObserver(elt: React.RefObject<HTMLElement>): [LogicalDomElement, LogicalDomStorage] {
+export function useLogicalDomObserver(
+    elt: React.RefObject<HTMLElement | null>,
+): [LogicalDomElement, LogicalDomStorage] {
     const parentCtx = React.useContext(LogicalDomContext)
     const descendants = React.useRef<Set<LogicalDomElement>>(new Set())
 
@@ -482,7 +484,7 @@ export function useAsyncPersistent<T>(
     fn: (_: AbortSignal) => Promise<T>,
     deps: React.DependencyList = [],
 ): AsyncState<T> {
-    const latestRef = React.useRef<AsyncState<T>>()
+    const latestRef = React.useRef<AsyncState<T>>(undefined)
     const state = useAsync(fn, deps)
     if (state.state === 'resolved') {
         latestRef.current = state

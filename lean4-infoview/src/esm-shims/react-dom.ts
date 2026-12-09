@@ -1,34 +1,38 @@
 /** @module See `rollup.config.js` for what this file does. */
 import * as ReactDOM from 'react-dom'
 import {
+    // @ts-ignore
+    __DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE,
+    browser,
     createPortal,
-    // @ts-ignore
-    createRoot,
-    findDOMNode,
     flushSync,
-    hydrate,
-    // @ts-ignore
-    hydrateRoot,
-    render,
-    unmountComponentAtNode,
+    preconnect,
+    prefetchDNS,
+    preinit,
+    preinitModule,
+    preload,
+    preloadModule,
+    requestFormReset,
     unstable_batchedUpdates,
-    unstable_renderSubtreeIntoContainer,
+    useFormState,
+    useFormStatus,
     version,
-    // @ts-ignore
-    __SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED,
 } from 'react-dom'
 export default ReactDOM
 export {
-    __SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED,
+    __DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE,
+    browser,
     createPortal,
-    createRoot,
-    findDOMNode,
     flushSync,
-    hydrate,
-    hydrateRoot,
-    render,
-    unmountComponentAtNode,
+    preconnect,
+    prefetchDNS,
+    preinit,
+    preinitModule,
+    preload,
+    preloadModule,
+    requestFormReset,
     unstable_batchedUpdates,
-    unstable_renderSubtreeIntoContainer,
+    useFormState,
+    useFormStatus,
     version,
 }

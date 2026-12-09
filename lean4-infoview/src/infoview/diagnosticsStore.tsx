@@ -86,7 +86,7 @@ export function useLspDiagnostics(
         allDiags: LeanDiagnostic[]
         select: (diags: LeanDiagnostic[]) => LeanDiagnostic[]
         selectedDiags: LeanDiagnostic[]
-    }>()
+    }>(undefined)
     const getSnapshot = () => {
         const allDiags = store.get(uri)
         const prev = cacheRef.current
