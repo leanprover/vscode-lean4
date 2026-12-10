@@ -1,12 +1,21 @@
 /*
-Syntax highlighting colors for InteractiveCode rendered via the CSS Custom Highlight API.
-Uses fixed GitHub Light / GitHub Dark colors matching highlightjs.css.
+Colors for Lean code highlighted via the CSS Custom Highlight API.
+Uses GitHub Light / GitHub Dark colors
+taken from https://unpkg.com/browse/@highlightjs/cdn-assets@11.10.0/styles/github.css (light)
+and https://unpkg.com/browse/@highlightjs/cdn-assets@11.10.0/styles/github-dark.css (dark).
+(VS Code does not expose theme token colors to webviews.
+See also https://github.com/Microsoft/vscode/issues/32813).
 
 Rules are only attached to `:root` / theme root elements.
 In the InfoView, these elements are `<html>` and `<body>`, respectively.
 This avoids potentially expensive CSS computations on child elements.
 Children nevertheless inherit the styles, applying to `CSS.highlight` ranges.
 */
+
+/* Markdown code blocks */
+.tooltip-code-content pre > code {
+    display: block;
+}
 
 :root::highlight(lean-syntax-keyword),
 :root::highlight(lean-syntax-type) {
