@@ -190,8 +190,8 @@ interface TextNodeSpan {
 
 /** Walk `Text` descendants of `root` in the DOM,
  * tokenize their concatenated text as Lean 4,
- * and build DOM `Range`s corresponding to highlighted tokens. */
-function buildHighlightRanges(root: Node): [HighlightKind, Range][] {
+ * and build DOM `StaticRange`s corresponding to highlighted tokens. */
+function buildHighlightRanges(root: Node): [HighlightKind, StaticRange][] {
     const doc = root.ownerDocument
     if (!doc) return []
 
@@ -209,7 +209,7 @@ function buildHighlightRanges(root: Node): [HighlightKind, Range][] {
 
     const fullText = textNodes.map(t => t.node.data).join('')
     const tokens = tokenizeLean(fullText)
-    const ranges: [HighlightKind, Range][] = []
+    const ranges: [HighlightKind, StaticRange][] = []
 
     let nodeIdx = 0
     for (const token of tokens) {
@@ -226,9 +226,12 @@ function buildHighlightRanges(root: Node): [HighlightKind, Range][] {
         if (endIdx >= textNodes.length) break
         const endEntry = textNodes[endIdx]
 
-        const range = doc.createRange()
-        range.setStart(startEntry.node, token.start - startEntry.start)
-        range.setEnd(endEntry.node, token.end - endEntry.start)
+        const range = new StaticRange({
+            startContainer: startEntry.node,
+            startOffset: token.start - startEntry.start,
+            endContainer: endEntry.node,
+            endOffset: token.end - endEntry.start,
+        })
         ranges.push([token.highlight, range])
 
         nodeIdx = endIdx
@@ -239,15 +242,16 @@ function buildHighlightRanges(root: Node): [HighlightKind, Range][] {
 
 /* CSS HIGHLIGHTS */
 
-function supportsCssHighlightsApi(): boolean {
+function supportsRequiredApi(): boolean {
     return (
         typeof CSS !== 'undefined' &&
         'highlights' in CSS &&
-        typeof Highlight !== 'undefined'
+        typeof Highlight !== 'undefined' &&
+        typeof StaticRange !== 'undefined'
     )
 }
 
-function registerHighlightRanges(ranges: [HighlightKind, Range][]): () => void {
+function registerHighlightRanges(ranges: [HighlightKind, AbstractRange][]): () => void {
     for (const [name, range] of ranges) {
         let highlight = CSS.highlights.get(name)
         if (!highlight) {
@@ -279,7 +283,7 @@ function registerHighlightRanges(ranges: [HighlightKind, Range][]): () => void {
  * or if `CSS.highlights` is not supported by the browswer. */
 export function useSyntaxHighlighting(ref: React.RefObject<HTMLElement | null>, dep: unknown, enabled = true): void {
     React.useLayoutEffect(() => {
-        if (!enabled || !supportsCssHighlightsApi()) return
+        if (!enabled || !supportsRequiredApi()) return
         const root = ref.current
         if (!root) return
         const ranges = buildHighlightRanges(root)
