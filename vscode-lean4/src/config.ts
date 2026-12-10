@@ -41,6 +41,10 @@ export function serverArgs(): string[] {
     return workspace.getConfiguration('lean4').get('serverArgs', [])
 }
 
+export function serverTrace(): string {
+    return workspace.getConfiguration('lean4').get('trace.server', 'off')
+}
+
 export function isLoggingEnabled(): boolean {
     return workspace.getConfiguration('lean4.logging').get('enabled', false)
 }
