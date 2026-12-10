@@ -1,4 +1,4 @@
-This document serves as documentation for [`language-configuration.json`](/vscode-lean4/language-configuration.json).
+This document serves as documentation for [`language-configuration.json`](/lean4-infoview/data/language-configuration.json).
 
 See [the official VS code documentation](https://code.visualstudio.com/api/language-extensions/language-configuration-guide) for an overview of how `language-configuration.json` files work in general.
 

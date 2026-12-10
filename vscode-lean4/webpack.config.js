@@ -79,6 +79,11 @@ const getWebviewConfig = env => ({
                     // Webpack enables TerserPlugin by default in prod builds.
                     info: { minimized: true },
                 },
+                {
+                    from: `${path.dirname(require.resolve('@leanprover/infoview/package.json'))}/data`,
+                    to: path.resolve(__dirname, 'dist', 'lean4-infoview', 'data'),
+                    info: { minimized: true },
+                },
             ],
         }),
     ],

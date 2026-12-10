@@ -11,12 +11,11 @@
 !dist/**/*.production.min.js
 !dist/lean4-infoview/index.css
 !dist/lean4-infoview/codicon.ttf
+!dist/lean4-infoview/data
 !dist/loogleview/static
 !dist/abbreviationview/static
 !media
 !manual
 !images
-!syntaxes
 !package.json
-!language-configuration.json
 !LICENSE

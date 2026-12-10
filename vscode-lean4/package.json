@@ -863,7 +863,7 @@
         "languages": [
             {
                 "id": "lean4",
-                "configuration": "./language-configuration.json",
+                "configuration": "./dist/lean4-infoview/data/language-configuration.json",
                 "extensions": [
                     ".lean"
                 ],
@@ -874,7 +874,7 @@
             },
             {
                 "id": "lean",
-                "configuration": "./language-configuration.json",
+                "configuration": "./dist/lean4-infoview/data/language-configuration.json",
                 "icon": {
                     "dark": "./media/lean-file-icon-dark.svg",
                     "light": "./media/lean-file-icon-light.svg"
@@ -886,23 +886,23 @@
                 "extensions": [
                     ".lean4markdown"
                 ],
-                "configuration": "./language-configuration.json"
+                "configuration": "./dist/lean4-infoview/data/language-configuration.json"
             }
         ],
         "grammars": [
             {
                 "language": "lean4",
                 "scopeName": "source.lean4",
-                "path": "./syntaxes/lean4.json"
+                "path": "./dist/lean4-infoview/data/lean4.json"
             },
             {
                 "language": "lean4markdown",
                 "scopeName": "source.lean4.markdown",
-                "path": "./syntaxes/lean4-markdown.json"
+                "path": "./dist/lean4-infoview/data/lean4-markdown.json"
             },
             {
                 "scopeName": "markdown.lean4.codeblock",
-                "path": "./syntaxes/codeblock.json",
+                "path": "./dist/lean4-infoview/data/codeblock.json",
                 "injectTo": [
                     "text.html.markdown"
                 ],
@@ -913,7 +913,7 @@
             {
                 "language": "lean",
                 "scopeName": "source.lean4",
-                "path": "./syntaxes/lean4.json"
+                "path": "./dist/lean4-infoview/data/lean4.json"
             }
         ],
         "keybindings": [

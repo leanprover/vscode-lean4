@@ -1,6 +1,6 @@
 # Grammar snapshot tests
 
-These tests use [`vscode-tmgrammar-test`](https://github.com/PanAeon/vscode-tmgrammar-test) to lock the tokenization of the TextMate grammars in `syntaxes/`.
+These tests use [`vscode-tmgrammar-test`](https://github.com/PanAeon/vscode-tmgrammar-test) to lock the tokenization of the TextMate grammars in `lean4-infoview/data/` (copied to `dist/lean4-infoview/data/` on build).
 
 ## Layout
 

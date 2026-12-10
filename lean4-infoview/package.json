@@ -27,7 +27,8 @@
         "./package.json": "./package.json"
     },
     "files": [
-        "dist/*"
+        "dist/*",
+        "data/*"
     ],
     "type": "module",
     "license": "Apache-2.0",
