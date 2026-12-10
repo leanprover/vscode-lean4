@@ -6,7 +6,6 @@ import type { DidCloseTextDocumentParams, Location } from 'vscode-languageserver
 import '@vscode/codicons/dist/codicon.css'
 import '@vscode/codicons/dist/codicon.ttf'
 import 'tachyons/css/tachyons.css'
-import './highlightjs.css'
 import './index.css'
 import './syntaxHighlight.css'
 
