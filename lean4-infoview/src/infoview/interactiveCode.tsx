@@ -21,6 +21,7 @@ import { EditorContext } from './contexts'
 import { GoalsLocation, LocationsContext, SelectableLocationSettings, useSelectableLocation } from './goalLocation'
 import { useHoverHighlight } from './hoverHighlight'
 import { useRpcSession } from './rpcSessions'
+import { useSyntaxHighlighting } from './syntaxHighlight'
 import { useHoverTooltip, useToggleableTooltip } from './tooltips'
 import { LogicalDomContext, mapRpcError, useAsync, useEvent, useLogicalDomObserver, useOnClickOutside } from './util'
 
@@ -365,12 +366,14 @@ export type InteractiveCodeProps = InteractiveTextComponentProps<HighlightedSube
 
 /** Displays a {@link CodeWithInfos} obtained via RPC from the Lean server. */
 export function InteractiveCode(props: InteractiveCodeProps) {
+    const ref = React.useRef<HTMLSpanElement>(null)
+    useSyntaxHighlighting(ref, props.fmt)
     if ('text' in props.fmt && props.fmt.text === '') {
         // Avoid creating empty spans
         return <></>
     }
     return (
-        <span className="font-code">
+        <span ref={ref} className="font-code">
             <InteractiveTaggedText {...props} InnerTagUi={InteractiveCodeTag} />
         </span>
     )

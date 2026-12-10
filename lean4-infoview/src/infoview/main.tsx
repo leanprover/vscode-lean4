@@ -8,10 +8,12 @@ import '@vscode/codicons/dist/codicon.ttf'
 import 'tachyons/css/tachyons.css'
 import './highlightjs.css'
 import './index.css'
+import './syntaxHighlight.css'
 
 import { defaultInfoviewConfig, EditorApi, InfoviewApi } from '@leanprover/infoview-api'
 
 import { CapabilityContext, ConfigContext, EditorContext, VersionContext } from './contexts'
+import { WithLspDiagnosticsStore } from './diagnosticsStore'
 import { EditorConnection, EditorEvents } from './editorConnection'
 import { EventEmitter } from './event'
 import { Infos } from './infos'
@@ -19,7 +21,6 @@ import { AllMessages } from './messages'
 import { WithProgressStore } from './progressStore'
 import { WithRpcSessions } from './rpcSessions'
 import { ServerVersion } from './serverVersion'
-import { WithLspDiagnosticsStore } from './diagnosticsStore'
 import { useClientNotificationEffect, useEventResult } from './util'
 
 function Main() {
