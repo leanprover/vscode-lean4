@@ -72,7 +72,7 @@ export type ElanDumpStateWithNetQueryResult = ElanDumpStateWithNetResult | { kin
 const recommendedElanVersion = new SemVer('4.0.0')
 // Should be bumped in a release *before* we bump the version requirement of the VS Code extension so that
 // users know that they need to update and do not get stuck on an old VS Code version.
-const recommendedVSCodeVersion = new SemVer('1.75.0')
+const recommendedVSCodeVersion = new SemVer('1.91.0')
 
 export type ElanVersionDiagnosis =
     | { kind: 'UpToDate'; version: SemVer }
