@@ -445,9 +445,6 @@ export class InfoProvider implements Disposable {
             clientProvider.clientAdded(client => {
                 void this.onClientAdded(client)
             }),
-            clientProvider.clientRemoved(client => {
-                void this.onClientRemoved(client)
-            }),
             clientProvider.clientStopped(([client, activeClient, reason]) => {
                 void this.onActiveClientStopped(client, activeClient, reason)
             }),
@@ -665,9 +662,12 @@ export class InfoProvider implements Disposable {
 
     private async onClientAdded(client: LeanClient) {
         this.subscriptions.push(
-            client.restarted(async () => {
-                // This event is triggered both the first time the server starts
+            client.onDidChangeState(async state => {
+                // The state `Running` comes both the first time the server starts
                 // as well as when the server restarts.
+                if (state.kind !== 'Running') {
+                    return
+                }
 
                 this.clearRpcSessions(client)
 
@@ -679,12 +679,8 @@ export class InfoProvider implements Disposable {
             client.didSetLanguage(() => this.onLanguageChanged()),
         )
 
-        // Note that when new client is first created it still fires client.restarted
-        // event, so all onClientRestarted can happen there so we don't do it twice.
-    }
-
-    onClientRemoved(client: LeanClient) {
-        // NOTE: we could index subscriptions made in `onClientAdded` by the client, and remove here
+        // Note that when new client is first created it still gets the state `Running`,
+        // so all onClientRestarted can happen there so we don't do it twice.
     }
 
     async onActiveClientStopped(client: LeanClient, activeClient: boolean, reason: ServerStoppedReason) {

@@ -108,9 +108,7 @@ describe('Setup preconditions', function () {
                 // "Lean Server has stopped" comes after the connection to the server
                 // closed. The extension has no event for this that a test can get in
                 // time: if no Lean file was open, the client starts before
-                // `lean4EnabledFeatures` resolves. Also, `serverFailed` does not fire:
-                // `start()` of `vscode-languageclient` 9 resolves if the server ends
-                // during the start.
+                // `lean4EnabledFeatures` resolves.
                 await expectPromptOnOpen(
                     () => openInEditor(Uri.file(path.join(projectDir, 'Main.lean'))),
                     /^Opened project is using a Lean 4 version \(4\.0\.0-rc1\) from before the first Lean 4 stable release/,

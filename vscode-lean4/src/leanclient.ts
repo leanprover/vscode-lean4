@@ -5,8 +5,9 @@ import {
     EventEmitter,
     FileSystemWatcher,
     languages,
+    LogLevel,
+    LogOutputChannel,
     OutputChannel,
-    Progress,
     ProgressLocation,
     ProgressOptions,
     RelativePattern,
@@ -38,7 +39,6 @@ import {
     LeanFileProgressProcessingInfo,
     LeanServerCapabilities,
     RpcWireFormat,
-    ServerStoppedReason,
 } from '@leanprover/infoview-api'
 import {
     allowedLoggingMethods,
@@ -46,12 +46,14 @@ import {
     isLoggingEnabled,
     loggingDir,
     serverArgs,
+    serverTrace,
     shouldAutofocusOutput,
 } from './config'
 // @ts-ignore
 import * as fs from 'fs'
 import { glob } from 'glob'
 import * as semver from 'semver'
+import { Readable } from 'stream'
 import { DiagnosticChangeEvent, LeanClientDiagnosticCollection } from './diagnostics'
 import { formatCommandExecutionOutput } from './utils/batch'
 import {
@@ -132,37 +134,104 @@ export interface FoldingRangesProvidedEvent {
     ranges: LeanFoldingRange[] | undefined
 }
 
-// vscode-languageclient writes `[Error - <time>] Server process exited with code 0.`
-// each time that the server stops normally (for example at a restart). This is not an error.
-const CLEAN_EXIT_NOISE = /Server process exited with code 0\.$/
-function filterCleanServerExit(channel: OutputChannel): OutputChannel {
+// vscode-languageclient writes this message each time that the server stops normally (for example at a restart).
+const CLEAN_EXIT_NOISE = 'Server process exited successfully'
+
+/**
+ * Lets `vscode-languageclient` write to the plain output channel `channel`.
+ *
+ * Since version 10, the library needs a `LogOutputChannel`. VS Code puts a timestamp and a log level
+ * before each write to a `LogOutputChannel`, also before the text that the extension writes.
+ * So that the output channel keeps its format, this adapter writes the log messages of the library
+ * to `channel` in the format of `vscode-languageclient` 9.
+ *
+ * The library traces the LSP messages only if the log level of its channel is `Trace`.
+ * Thus the log level of the adapter is `Trace` if the setting `lean4.trace.server` is not `off`.
+ *
+ * `dispose` releases only the resources of the adapter. It does not dispose `channel`.
+ */
+function asLogOutputChannel(channel: OutputChannel): LogOutputChannel {
+    const currentLogLevel = () => (serverTrace() === 'off' ? LogLevel.Info : LogLevel.Trace)
+    let logLevel = currentLogLevel()
+    const logLevelEmitter = new EventEmitter<LogLevel>()
+    const configListener = workspace.onDidChangeConfiguration(e => {
+        if (!e.affectsConfiguration('lean4.trace.server')) return
+        logLevel = currentLogLevel()
+        logLevelEmitter.fire(logLevel)
+    })
+    const log = (level: string) => (message: string | Error) => {
+        if (message === CLEAN_EXIT_NOISE) return
+        channel.appendLine(`[${level.padEnd(5)} - ${new Date().toLocaleTimeString()}] ${message}`)
+    }
     return {
         get name() {
             return channel.name
         },
-        append: v => channel.append(v),
-        appendLine: v => {
-            if (CLEAN_EXIT_NOISE.test(v)) return
-            channel.appendLine(v)
+        get logLevel() {
+            return logLevel
         },
+        onDidChangeLogLevel: logLevelEmitter.event,
+        trace: log('Trace'),
+        debug: log('Debug'),
+        info: log('Info'),
+        warn: log('Warn'),
+        error: log('Error'),
+        append: v => channel.append(v),
+        appendLine: v => channel.appendLine(v),
         replace: v => channel.replace(v),
         clear: () => channel.clear(),
         show: channel.show.bind(channel),
         hide: () => channel.hide(),
-        dispose: () => channel.dispose(),
+        dispose: () => {
+            configListener.dispose()
+            logLevelEmitter.dispose()
+        },
     }
 }
 
+/** Writes the data of the output stream `input` of the server process to `channel`. */
+function appendDataTo(input: Readable, channel: OutputChannel) {
+    input.on('data', (data: Buffer | string) => channel.append(data.toString()))
+}
+
+/** The state of the Lean server of a `LeanClient`. */
+export type LeanClientState =
+    /**
+     * No server runs. `error` is defined if the extension did not stop the server:
+     * the server stopped by itself, or it did not start.
+     */
+    | { kind: 'Stopped'; error?: string }
+    /** `restart` starts the server. */
+    | { kind: 'Starting' }
+    /** The server runs and answered the `initialize` request. */
+    | { kind: 'Running' }
+    /** The extension stops the server. */
+    | { kind: 'Stopping' }
+    /** The extension keeps the server stopped while the action of `withStoppedClient` runs. */
+    | { kind: 'Suspended' }
+
+const stoppedUnexpectedlyMessage = 'Lean Server has stopped unexpectedly.'
+
 export class LeanClient implements Disposable {
-    running: boolean
+    /**
+     * `LeanClient` keeps its own state, because the state of `vscode-languageclient` is not sufficient:
+     * it is the same for a stop that the extension asked for and for a crash,
+     * and it does not exist while there is no language client (each start makes a new one).
+     * Only `setState` changes `state`.
+     */
+    private state: LeanClientState = { kind: 'Stopped' }
+    /**
+     * The language client of the server, while the server answers requests.
+     * It is always defined in the state `Running`. It is also defined at the end of the state `Starting`:
+     * `vscode-languageclient` reports a running server a short time before its `start()` returns.
+     */
     private client: LanguageClient | undefined
     private outputChannel: OutputChannel
+    private clientOutputChannel: LogOutputChannel
     folderUri: ExtUri
     private subFolderExclusions: FileUri[] | undefined
     private subscriptions: Disposable[] = []
-    private noPrompt: boolean = false
     private showingRestartMessage: boolean = false
-    private restartInProgress: boolean = false
     private staleDepNotifier: Disposable | undefined
     private configFileContents: Map<string, string> = new Map()
 
@@ -199,21 +268,18 @@ export class LeanClient implements Disposable {
     private progressChangedEmitter = new EventEmitter<[string, LeanFileProgressProcessingInfo[]]>()
     progressChanged = this.progressChangedEmitter.event
 
-    private stoppedEmitter = new EventEmitter<ServerStoppedReason>()
-    stopped = this.stoppedEmitter.event
-
-    private restartedEmitter = new EventEmitter()
-    restarted = this.restartedEmitter.event
-
-    private restartingEmitter = new EventEmitter()
-    restarting = this.restartingEmitter.event
-
-    private serverFailedEmitter = new EventEmitter<string>()
-    serverFailed = this.serverFailedEmitter.event
+    private stateEmitter = new EventEmitter<LeanClientState>()
+    /**
+     * Fires after each change of the state of the server.
+     * The state `Running` also comes after the first start.
+     */
+    onDidChangeState = this.stateEmitter.event
 
     static async init(folderUri: ExtUri, outputChannel: OutputChannel): Promise<LeanClient> {
         const c = new LeanClient()
         c.outputChannel = outputChannel
+        c.clientOutputChannel = asLogOutputChannel(outputChannel)
+        c.subscriptions.push(c.clientOutputChannel)
         c.folderUri = folderUri
         c.subscriptions.push(new Disposable(() => c.staleDepNotifier?.dispose()))
         await c.registerRestartServerNotificationWatchers()
@@ -223,7 +289,7 @@ export class LeanClient implements Disposable {
     /**
      * All nested inner projects are excluded from this project so that we do not
      * get duplicate language server output for files in a nested inner project.
-     * `startClient` calls this function on every start, so that a restart finds nested projects that were created later.
+     * `startLanguageClient` calls this function on every start, so that a restart finds nested projects that were created later.
      */
     private async updateSubFolderExclusions() {
         if (this.folderUri.scheme !== 'file') {
@@ -389,7 +455,27 @@ export class LeanClient implements Disposable {
 
     dispose(): void {
         this.subscriptions.forEach(s => s.dispose())
-        if (this.isStarted()) void this.stop()
+        void this.stop()
+    }
+
+    private setState(state: LeanClientState) {
+        const errorOf = (s: LeanClientState) => (s.kind === 'Stopped' ? s.error : undefined)
+        if (state.kind === this.state.kind && errorOf(state) === errorOf(this.state)) {
+            // `onDidChangeState` fires only for a change. Its listeners are not idempotent:
+            // for example, the infoview makes new subscriptions for each state `Running`.
+            return
+        }
+        this.state = state
+        this.stateEmitter.fire(state)
+    }
+
+    /**
+     * Sets the state of a server that stopped by itself or did not start.
+     * Shows `error` to the user and offers a restart.
+     */
+    private setStoppedWithError(error: string) {
+        this.setState({ kind: 'Stopped', error })
+        this.showRestartMessage(error)
     }
 
     serverCapabilities(): ServerCapabilities<LeanServerCapabilities> | undefined {
@@ -401,7 +487,7 @@ export class LeanClient implements Disposable {
         return this.serverCapabilities()?.experimental
     }
 
-    showRestartMessage() {
+    private showRestartMessage(message: string) {
         if (this.showingRestartMessage) {
             return
         }
@@ -411,7 +497,7 @@ export class LeanClient implements Disposable {
         }
         displayNotificationWithOptionalInput(
             'Error',
-            'Lean Server has stopped unexpectedly.',
+            message,
             [
                 {
                     input: 'Restart Lean Server',
@@ -426,7 +512,7 @@ export class LeanClient implements Disposable {
 
     async sendPrepareModuleHierarchy(uri: ExtUri): Promise<PrepareModuleHierarchyResult> {
         const client = this.client
-        if (client === undefined || !client.isRunning) {
+        if (client === undefined) {
             return { kind: 'StoppedClient' }
         }
         if (this.leanServerCapabilities()?.moduleHierarchyProvider === undefined) {
@@ -441,7 +527,7 @@ export class LeanClient implements Disposable {
 
     async sendModuleHierarchyImports(module: LeanModule): Promise<ModuleHierarchyImportsResult> {
         const client = this.client
-        if (client === undefined || !client.isRunning) {
+        if (client === undefined) {
             return { kind: 'StoppedClient' }
         }
         if (this.leanServerCapabilities()?.moduleHierarchyProvider === undefined) {
@@ -454,7 +540,7 @@ export class LeanClient implements Disposable {
 
     async sendModuleHierarchyImportedBy(module: LeanModule): Promise<ModuleHierarchyImportedByResult> {
         const client = this.client
-        if (client === undefined || !client.isRunning) {
+        if (client === undefined) {
             return { kind: 'StoppedClient' }
         }
         if (this.leanServerCapabilities()?.moduleHierarchyProvider === undefined) {
@@ -466,54 +552,12 @@ export class LeanClient implements Disposable {
     }
 
     async restart(): Promise<void> {
-        if (this.restartInProgress) {
+        if (this.isRestarting()) {
             displayNotification('Error', 'Client is already being started.')
             return
         }
-        this.restartInProgress = true
-        try {
-            let defaultToolchain: string | undefined
-            if (this.folderUri.scheme === 'untitled') {
-                const installedToolchainsResult = await elanInstalledToolchains()
-                switch (installedToolchainsResult.kind) {
-                    case 'Success':
-                        if (installedToolchainsResult.defaultToolchain === undefined) {
-                            this.serverFailedEmitter.fire(
-                                'No default Lean version set - cannot launch client for untitled file.',
-                            )
-                            return
-                        }
-                        defaultToolchain = installedToolchainsResult.defaultToolchain
-                        break
-                    case 'ElanNotFound':
-                        defaultToolchain = undefined
-                        break
-                    case 'ExecutionError':
-                        this.serverFailedEmitter.fire(
-                            `Cannot determine Lean version information for launching a client for an untitled file: ${installedToolchainsResult.message}`,
-                        )
-                        return
-                }
-            }
-
-            if (this.isStarted()) {
-                await this.stop()
-            }
-
-            this.restartingEmitter.fire(undefined)
-
-            const progressOptions: ProgressOptions = {
-                location: ProgressLocation.Notification,
-                title: '[Server Startup] Starting Lean language server and cloning missing project dependencies [(Click for details)](command:lean4.troubleshooting.showOutput)',
-                cancellable: false,
-            }
-            await window.withProgress(
-                progressOptions,
-                async progress => await this.startClient(progress, defaultToolchain),
-            )
-        } finally {
-            this.restartInProgress = false
-        }
+        await this.stopServer()
+        await this.startServer()
     }
 
     private async determineToolchainOverride(
@@ -546,71 +590,118 @@ export class LeanClient implements Disposable {
         return { kind: 'NoOverride' }
     }
 
-    private async startClient(
-        progress: Progress<{ message?: string; increment?: number }>,
-        defaultToolchain: string | undefined,
-    ): Promise<void> {
-        // Should only be called from `restart`
+    /**
+     * Starts the server. Before the call, `stopServer` must have stopped the server.
+     * After the call, the state is `Running` or `Stopped`.
+     */
+    private async startServer(): Promise<void> {
+        this.setState({ kind: 'Starting' })
+        const progressOptions: ProgressOptions = {
+            location: ProgressLocation.Notification,
+            title: '[Server Startup] Starting Lean language server and cloning missing project dependencies [(Click for details)](command:lean4.troubleshooting.showOutput)',
+            cancellable: false,
+        }
+        await window.withProgress(progressOptions, async progress => {
+            progress.report({})
+            let result: { kind: 'Success' } | { kind: 'Error'; message: string }
+            try {
+                result = await this.startLanguageClient()
+            } catch (e) {
+                // An exception must not leave the state `Starting`: then the server cannot start again.
+                result = { kind: 'Error', message: `Error while starting client: ${e}` }
+            }
+            if (result.kind === 'Success') {
+                this.setState({ kind: 'Running' })
+            } else {
+                this.setStoppedWithError(result.message)
+            }
+        })
+    }
 
-        progress.report({})
+    /**
+     * Makes a new language client and starts it. After `Success`, `this.client` is this language client.
+     * `message` of `Error` is the text for the user.
+     */
+    private async startLanguageClient(): Promise<{ kind: 'Success' } | { kind: 'Error'; message: string }> {
+        let defaultToolchain: string | undefined
+        if (this.folderUri.scheme === 'untitled') {
+            const installedToolchainsResult = await elanInstalledToolchains()
+            switch (installedToolchainsResult.kind) {
+                case 'Success':
+                    if (installedToolchainsResult.defaultToolchain === undefined) {
+                        return {
+                            kind: 'Error',
+                            message: 'No default Lean version set - cannot launch client for untitled file.',
+                        }
+                    }
+                    defaultToolchain = installedToolchainsResult.defaultToolchain
+                    break
+                case 'ElanNotFound':
+                    defaultToolchain = undefined
+                    break
+                case 'ExecutionError':
+                    return {
+                        kind: 'Error',
+                        message: `Cannot determine Lean version information for launching a client for an untitled file: ${installedToolchainsResult.message}`,
+                    }
+            }
+        }
+
         const toolchainOverrideResult = await this.determineToolchainOverride(defaultToolchain)
         if (toolchainOverrideResult.kind === 'Error') {
-            this.serverFailedEmitter.fire(`Error while starting client: ${toolchainOverrideResult.message}`)
-            return
+            return { kind: 'Error', message: `Error while starting client: ${toolchainOverrideResult.message}` }
         }
         const toolchainOverride: string | undefined =
             toolchainOverrideResult.kind === 'Override' ? toolchainOverrideResult.toolchain : undefined
 
         await this.updateSubFolderExclusions()
-        this.client = await this.setupClient(toolchainOverride)
+        const client = await this.setupClient(toolchainOverride)
+        // Whether the server of `client` answers requests for this `LeanClient`.
+        // This is false before the server runs, after `stopServer`, and after the server stopped by itself.
+        const isActiveClient = () => this.client === client
 
-        let insideRestart = true
-        try {
-            this.client.onDidChangeState(async s => {
-                // see https://github.com/microsoft/vscode-languageserver-node/issues/825
-                if (s.newState === State.Running) {
-                    this.running = true // may have been auto restarted after it failed.
-                    if (!insideRestart) {
-                        this.restartedEmitter.fire(undefined)
-                    }
-                } else if (s.newState === State.Stopped) {
-                    this.running = false
-                    if (!this.noPrompt) {
-                        // only raise this event and show the message if we are not the ones
-                        // who called the stop() method.
-                        this.stoppedEmitter.fire({ message: 'Lean server has stopped.', reason: '' })
-                        this.showRestartMessage()
-                    }
+        const vsCodeCollection = languages.createDiagnosticCollection('lean4')
+        this.diagnosticCollection = new LeanClientDiagnosticCollection(vsCodeCollection)
+        this.diagnosticCollection.onDidChangeDiagnostics((e: DiagnosticChangeEvent) => {
+            this.diagnosticsEmitter.fire(e.accumulatedParams())
+        })
+        client.onNotification('textDocument/publishDiagnostics', (params: LeanPublishDiagnosticsParams) => {
+            this.diagnosticCollection?.publishDiagnostics(params)
+        })
+
+        client.onDidChangeState(s => {
+            if (s.newState === State.Running) {
+                // The server answers requests from now on. `start()` returns a short time later.
+                this.client = client
+            } else if (isActiveClient()) {
+                // The library never restarts the server (`maxRestartCount` is 0), so a running language client can only stop.
+                // If the extension stops the server, `stopServer` first removes the language client from `this.client`.
+                // Thus the server stopped by itself.
+                this.client = undefined
+                if (this.state.kind === 'Running') {
+                    this.setStoppedWithError(stoppedUnexpectedlyMessage)
                 }
-            })
-            this.diagnosticCollection?.dispose()
-            const vsCodeCollection = languages.createDiagnosticCollection('lean4')
-            this.diagnosticCollection = new LeanClientDiagnosticCollection(vsCodeCollection)
-            this.diagnosticCollection.onDidChangeDiagnostics((e: DiagnosticChangeEvent) => {
-                this.diagnosticsEmitter.fire(e.accumulatedParams())
-            })
-            this.client.onNotification('textDocument/publishDiagnostics', (params: LeanPublishDiagnosticsParams) => {
-                this.diagnosticCollection?.publishDiagnostics(params)
-            })
-
-            await this.client.start()
-
-            const rawVersion = this.client.initializeResult?.serverInfo?.version
-            const version = rawVersion !== undefined ? semver.parse(rawVersion) : null
-            if (version !== null && version.compare('0.2.0') < 0) {
-                if (this.staleDepNotifier) {
-                    this.staleDepNotifier.dispose()
-                }
-                this.staleDepNotifier = this.diagnostics(params => this.checkForImportsOutdatedError(params))
             }
+        })
 
-            // if we got this far then the client is happy so we are running!
-            this.running = true
+        try {
+            await client.start()
         } catch (error) {
-            const msg = '' + error
-            this.outputChannel.appendLine(msg)
-            this.serverFailedEmitter.fire(msg)
-            insideRestart = false
+            // `vscode-languageclient` writes the error to the output channel and shows it to the user.
+            return { kind: 'Error', message: stoppedUnexpectedlyMessage }
+        }
+        if (!isActiveClient()) {
+            // The server stopped again before `start()` returned.
+            return { kind: 'Error', message: stoppedUnexpectedlyMessage }
+        }
+
+        const rawVersion = client.initializeResult?.serverInfo?.version
+        const version = rawVersion !== undefined ? semver.parse(rawVersion) : null
+        if (version !== null && version.compare('0.2.0') < 0) {
+            if (this.staleDepNotifier) {
+                this.staleDepNotifier.dispose()
+            }
+            this.staleDepNotifier = this.diagnostics(params => this.checkForImportsOutdatedError(params))
         }
 
         // HACK(WN): Register a default notification handler to fire on custom notifications.
@@ -619,7 +710,7 @@ export class LeanClient implements Disposable {
         // which fires on any LSP notifications not in the standard, for example the `$/lean/..` ones.
         // However this mechanism is not exposed in vscode-languageclient, so we hack around its implementation.
         const starHandler = (method: string, params_: any) => {
-            if (method === '$/lean/fileProgress' && this.client) {
+            if (method === '$/lean/fileProgress' && isActiveClient()) {
                 const params = params_ as LeanFileProgressParams
                 const uri = toExtUri(p2cConverter.asUri(params.textDocument.uri))
                 if (uri !== undefined) {
@@ -632,14 +723,14 @@ export class LeanClient implements Disposable {
             this.customNotificationEmitter.fire({ method, params: params_ })
         }
         // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-        this.client.onNotification(starHandler as any, () => {})
+        client.onNotification(starHandler as any, () => {})
 
         // Reveal the standard error output channel when the server prints something to stderr.
-        // The vscode-languageclient library already takes care of writing it to the output channel.
+        // `stdioOptions` in `obtainClientOptions` already writes it to the output channel.
         let stderrMsgBoxVisible = false
-        ;(this.client as any)._serverProcess.stderr.on('data', async (chunk: Buffer) => {
+        client.serverProcess?.stderr?.on('data', async (chunk: Buffer) => {
             if (shouldAutofocusOutput()) {
-                this.client?.outputChannel.show(true)
+                client.outputChannel.show(true)
             } else if (!stderrMsgBoxVisible) {
                 stderrMsgBoxVisible = true
                 const finalizer = () => {
@@ -654,8 +745,7 @@ export class LeanClient implements Disposable {
             }
         })
 
-        this.restartedEmitter.fire(undefined)
-        insideRestart = false
+        return { kind: 'Success' }
     }
 
     private checkForImportsOutdatedError(params: LeanPublishDiagnosticsParams) {
@@ -668,6 +758,7 @@ export class LeanClient implements Disposable {
         const isImportsOutdatedError = params.diagnostics.some(
             d =>
                 d.severity === DiagnosticSeverity.Error &&
+                typeof d.message === 'string' &&
                 d.message.includes('Imports are out of date and must be rebuilt') &&
                 d.range.start.line === 0 &&
                 d.range.start.character === 0 &&
@@ -699,23 +790,24 @@ export class LeanClient implements Disposable {
         ])
     }
 
+    /** Stops the server, runs `action`, and starts the server again. */
     async withStoppedClient<T>(
         action: () => Promise<T>,
     ): Promise<{ kind: 'Success'; result: T } | { kind: 'IsRestarting' }> {
-        if (this.restartInProgress) {
+        if (this.isRestarting()) {
             return { kind: 'IsRestarting' }
         }
-        this.restartInProgress = true // Ensure that client cannot be restarted in the mean-time
+        await this.stopServer()
+        // Ensure that the client cannot be restarted in the mean-time
+        this.setState({ kind: 'Suspended' })
         let result: T
         try {
-            if (this.isStarted()) {
-                await this.stop()
-            }
             result = await action()
-        } finally {
-            this.restartInProgress = false
+        } catch (e) {
+            this.setState({ kind: 'Stopped' })
+            throw e
         }
-        await this.restart()
+        await this.startServer()
         return { kind: 'Success', result }
     }
 
@@ -737,42 +829,51 @@ export class LeanClient implements Disposable {
         return this.restart()
     }
 
-    isStarted(): boolean {
-        return this.client !== undefined
-    }
-
-    /** Whether `restart()` or a project action that stops the server is in progress. */
-    isRestarting(): boolean {
-        return this.restartInProgress
-    }
-
     isRunning(): boolean {
-        if (this.client) {
-            return this.running
-        }
-        return false
+        return this.state.kind === 'Running'
     }
 
+    /** Whether `restart`, `stop` or `withStoppedClient` is in progress. */
+    private isRestarting(): boolean {
+        return this.state.kind === 'Starting' || this.state.kind === 'Stopping' || this.state.kind === 'Suspended'
+    }
+
+    /** Stops the server. Does nothing while `restart`, `stop` or `withStoppedClient` is in progress. */
     async stop(): Promise<void> {
-        if (this.client && this.running) {
-            this.noPrompt = true
+        if (this.isRestarting()) {
+            return
+        }
+        if (this.state.kind === 'Stopped' && this.state.error === undefined) {
+            // `stopServer` already removed the data of the server, or no server ever started.
+            return
+        }
+        await this.stopServer()
+        this.setState({ kind: 'Stopped' })
+    }
+
+    /**
+     * Stops the server and removes the data of the server.
+     * After the call, the state is `Stopping`. The caller must set the next state.
+     */
+    private async stopServer(): Promise<void> {
+        const client = this.client
+        this.client = undefined
+        this.setState({ kind: 'Stopping' })
+        if (client !== undefined) {
             try {
                 // some timing conditions can happen while running unit tests that cause
                 // this to throw an exception which then causes those tests to fail.
-                await this.client.stop()
+                await client.stop()
             } catch (e) {
                 // Ignored, see above.
             }
         }
 
-        this.noPrompt = false
         this.progress = new Map()
         this.diagnosticCollection?.vsCodeCollection.dispose()
         this.diagnosticCollection?.dispose()
         this.diagnosticCollection = undefined
-        this.client = undefined
         this.openServerDocuments = new Set()
-        this.running = false
     }
 
     async restartFile(leanDoc: LeanDocument): Promise<void> {
@@ -780,7 +881,8 @@ export class LeanClient implements Disposable {
         const formattedFileName = extUri.scheme === 'file' ? extUri.baseName() : extUri.toString()
         const formattedProjectName =
             this.folderUri.scheme === 'file' ? this.folderUri.fsPath : this.folderUri.toString()
-        if (this.client === undefined || !this.running) {
+        const client = this.client
+        if (client === undefined) {
             displayNotification(
                 'Error',
                 `Cannot restart '${formattedFileName}': The language server for the project at '${formattedProjectName}' is stopped.`,
@@ -804,9 +906,9 @@ export class LeanClient implements Disposable {
             )
             return
         }
-        await this.client.sendNotification(
+        await client.sendNotification(
             'textDocument/didClose',
-            this.client.code2ProtocolConverter.asCloseTextDocumentParams(leanDoc.doc),
+            client.code2ProtocolConverter.asCloseTextDocumentParams(leanDoc.doc),
         )
 
         if (this.openServerDocuments.has(uri)) {
@@ -817,15 +919,15 @@ export class LeanClient implements Disposable {
             return
         }
         this.openServerDocuments.add(uri)
-        await this.client.sendNotification(
+        await client.sendNotification(
             'textDocument/didOpen',
-            setDependencyBuildMode(this.client.code2ProtocolConverter.asOpenTextDocumentParams(leanDoc.doc), 'once'),
+            setDependencyBuildMode(client.code2ProtocolConverter.asOpenTextDocumentParams(leanDoc.doc), 'once'),
         )
     }
 
     // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
     sendRequest(method: string, params: any, token?: CancellationToken): Promise<any> {
-        return this.running && this.client
+        return this.client
             ? this.client.sendRequest(method, params, token)
             : new Promise<any>((_, reject) => {
                   reject('No connection to Lean')
@@ -834,15 +936,15 @@ export class LeanClient implements Disposable {
 
     // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
     sendNotification(method: string, params: any): Promise<void> | undefined {
-        return this.running && this.client ? this.client.sendNotification(method, params) : undefined
+        return this.client?.sendNotification(method, params)
     }
 
     getDiagnostics(): DiagnosticCollection | undefined {
-        return this.running ? this.diagnosticCollection?.vsCodeCollection : undefined
+        return this.client ? this.diagnosticCollection?.vsCodeCollection : undefined
     }
 
     get initializeResult(): InitializeResult | undefined {
-        return this.running ? this.client?.initializeResult : undefined
+        return this.client?.initializeResult
     }
 
     private async determineServerOptions(toolchainOverride: string | undefined): Promise<Executable> {
@@ -898,7 +1000,13 @@ export class LeanClient implements Disposable {
         }
 
         return {
-            outputChannel: filterCleanServerExit(this.outputChannel),
+            outputChannel: this.clientOutputChannel,
+            // Write the output of the server process to the output channel without changes.
+            // By default, the library writes each line as a separate log message.
+            stdioOptions: {
+                stdout: appendDataTo,
+                stderr: appendDataTo,
+            },
             revealOutputChannelOn: RevealOutputChannelOn.Never, // contrary to the name, this disables the message boxes
             documentSelector: [documentSelector, { ...documentSelector, language: 'lean' }],
             workspaceFolder,
