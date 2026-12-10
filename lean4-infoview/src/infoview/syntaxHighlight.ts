@@ -4,7 +4,7 @@ import * as React from 'react'
 import languageConfiguration from '../../../vscode-lean4/language-configuration.json'
 import lean4Grammar from '../../../vscode-lean4/syntaxes/lean4.json'
 
-/* HIGHLIGHTER SETUP */
+/* SETUP HIGHLIGHTER */
 
 type HighlightKind =
     | 'lean-syntax-keyword'
@@ -101,13 +101,13 @@ function getHighlighter(): HighlighterCore {
     return highlighterSingleton
 }
 
+/* TOKENIZE AND COMPUTE HIGHLIGHTS */
+
 interface SyntaxToken {
     start: number
     end: number
     highlight: HighlightKind
 }
-
-/* TOKENIZATION AND HIGHLIGHTING */
 
 /** Tokenize a Lean 4 code string into sorted, non-overlapping highlight spans. */
 function tokenizeLean(code: string): SyntaxToken[] {
@@ -182,18 +182,26 @@ function tokenizeLean(code: string): SyntaxToken[] {
     return tokens
 }
 
-interface TextNodeSpan {
-    node: Text
-    start: number
-    end: number
+interface HighlightSpan {
+    highlight: HighlightKind
+    startNode: Text
+    startOffset: number
+    endNode: Text
+    endOffset: number
 }
 
-/** Walk `Text` descendants of `root` in the DOM,
+/** Walk {@link Text} descendants of {@link root} in the DOM,
  * tokenize their concatenated text as Lean 4,
- * and build DOM `StaticRange`s corresponding to highlighted tokens. */
-function buildHighlightRanges(root: Node): [HighlightKind, StaticRange][] {
+ * and map each highlighted token to its {@link HighlightSpan}. */
+function buildHighlightSpans(root: Node): HighlightSpan[] {
     const doc = root.ownerDocument
     if (!doc) return []
+
+    interface TextNodeSpan {
+        node: Text
+        start: number
+        end: number
+    }
 
     const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
     const textNodes: TextNodeSpan[] = []
@@ -209,7 +217,7 @@ function buildHighlightRanges(root: Node): [HighlightKind, StaticRange][] {
 
     const fullText = textNodes.map(t => t.node.data).join('')
     const tokens = tokenizeLean(fullText)
-    const ranges: [HighlightKind, StaticRange][] = []
+    const spans: HighlightSpan[] = []
 
     let nodeIdx = 0
     for (const token of tokens) {
@@ -226,21 +234,34 @@ function buildHighlightRanges(root: Node): [HighlightKind, StaticRange][] {
         if (endIdx >= textNodes.length) break
         const endEntry = textNodes[endIdx]
 
-        const range = new StaticRange({
-            startContainer: startEntry.node,
+        spans.push({
+            highlight: token.highlight,
+            startNode: startEntry.node,
             startOffset: token.start - startEntry.start,
-            endContainer: endEntry.node,
+            endNode: endEntry.node,
             endOffset: token.end - endEntry.start,
         })
-        ranges.push([token.highlight, range])
 
         nodeIdx = endIdx
     }
 
-    return ranges
+    return spans
 }
 
-/* CSS HIGHLIGHTS */
+function staticRangeOfHighlightSpan(span: HighlightSpan): StaticRange {
+    return new StaticRange({
+        startContainer: span.startNode,
+        startOffset: span.startOffset,
+        endContainer: span.endNode,
+        endOffset: span.endOffset,
+    })
+}
+
+/* RENDER CSS HIGHLIGHTS */
+
+/** How many vertical pixels above/below the viewport should also be highlighted.
+ * The larger this is, the further users can scroll before unhighlighted text flashes. */
+const VIEWPORT_OVERSCAN_PX = 200
 
 function supportsRequiredApi(): boolean {
     return (
@@ -251,27 +272,216 @@ function supportsRequiredApi(): boolean {
     )
 }
 
-function registerHighlightRanges(ranges: [HighlightKind, AbstractRange][]): () => void {
-    for (const [name, range] of ranges) {
-        let highlight = CSS.highlights.get(name)
-        if (!highlight) {
-            highlight = new Highlight()
-            CSS.highlights.set(name, highlight)
-        }
-        highlight.add(range)
+function addHighlightRange(name: HighlightKind, range: AbstractRange): void {
+    let highlight = CSS.highlights.get(name)
+    if (!highlight) {
+        highlight = new Highlight()
+        CSS.highlights.set(name, highlight)
     }
+    highlight.add(range)
+}
 
+function deleteHighlightRange(name: HighlightKind, range: AbstractRange): void {
+    const highlight = CSS.highlights.get(name)
+    if (!highlight) return
+    highlight.delete(range)
+    if (highlight.size === 0) {
+        CSS.highlights.delete(name)
+    }
+}
+
+function registerHighlights(spans: HighlightSpan[]): () => void {
+    const ranges: [HighlightKind, StaticRange][] = spans.map(s => [s.highlight, staticRangeOfHighlightSpan(s)])
+    for (const [name, range] of ranges) {
+        addHighlightRange(name, range)
+    }
     return () => {
         for (const [name, range] of ranges) {
-            const highlight = CSS.highlights.get(name)
-            if (!highlight) continue
-            highlight.delete(range)
-            if (highlight.size === 0) {
-                CSS.highlights.delete(name)
-            }
+            deleteHighlightRange(name, range)
         }
     }
 }
+
+function getClipAndScrollAncestors(
+    root: HTMLElement,
+    win: Window,
+): { clipAncestors: HTMLElement[]; scrollAncestors: HTMLElement[] } {
+    const clipAncestors: HTMLElement[] = []
+    const scrollAncestors: HTMLElement[] = []
+    const docEl = root.ownerDocument.documentElement
+    const body = root.ownerDocument.body
+    for (let el = root.parentElement; el && el !== docEl && el !== body; el = el.parentElement) {
+        const oy = win.getComputedStyle(el).overflowY
+        if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
+            clipAncestors.push(el)
+            scrollAncestors.push(el)
+        } else if (oy === 'hidden' || oy === 'clip') {
+            clipAncestors.push(el)
+        }
+    }
+    return { clipAncestors, scrollAncestors }
+}
+
+/** Computes the half-open slice `[startIdx, endIdx)` of `spans` that are visible in the viewport
+ * (plus the {@link VIEWPORT_OVERSCAN_PX} margin).
+ * Relies on tokens being sorted in document order (monotonically non-decreasing vertical position).
+ * Operates in `O(log spans.length)` rect probes. */
+function computeVisibleSlice(
+    root: HTMLElement,
+    spans: HighlightSpan[],
+    clipAncestors: HTMLElement[],
+    win: Window,
+): [number, number] {
+    let top = 0
+    let bottom = win.innerHeight
+    for (const el of clipAncestors) {
+        const r = el.getBoundingClientRect()
+        if (r.top > top) top = r.top
+        if (r.bottom < bottom) bottom = r.bottom
+    }
+    if (top >= bottom) return [0, 0]
+
+    const visTop = top - VIEWPORT_OVERSCAN_PX
+    const visBottom = bottom + VIEWPORT_OVERSCAN_PX
+
+    const rootRect = root.getBoundingClientRect()
+    if ((rootRect.width === 0 && rootRect.height === 0) || rootRect.bottom < visTop || rootRect.top > visBottom) {
+        return [0, 0]
+    }
+    if (rootRect.top >= visTop && rootRect.bottom <= visBottom) {
+        return [0, spans.length]
+    }
+
+    const probe = root.ownerDocument.createRange()
+    const getRect = (i: number): DOMRect => {
+        const s = spans[i]
+        probe.setStart(s.startNode, s.startOffset)
+        probe.setEnd(s.endNode, s.endOffset)
+        return probe.getBoundingClientRect()
+    }
+
+    // First token whose bottom is at or below visTop.
+    let lo = 0
+    let hi = spans.length
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        if (getRect(mid).bottom < visTop) lo = mid + 1
+        else hi = mid
+    }
+    const startIdx = lo
+
+    // First token at or after startIdx whose top is strictly below visBottom.
+    lo = startIdx
+    hi = spans.length
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        if (getRect(mid).top <= visBottom) lo = mid + 1
+        else hi = mid
+    }
+    const endIdx = lo
+
+    probe.collapse(true)
+    return [startIdx, endIdx]
+}
+
+/** Registers the subset of `spans` currently intersecting the visible viewport
+ * (and any scrollable/clipping ancestors such as tooltips),
+ * updating incrementally on scroll/resize.
+ * Returns a deregistration function. */
+function registerVisibleHighlights(root: HTMLElement, spans: HighlightSpan[]): () => void {
+    const win = root.ownerDocument.defaultView
+    if (!win) return registerHighlights(spans)
+
+    const { clipAncestors, scrollAncestors } = getClipAndScrollAncestors(root, win)
+    const cachedRanges: (StaticRange | undefined)[] = new Array(spans.length)
+    let activeStart = 0
+    let activeEnd = 0
+
+    const getRange = (i: number): StaticRange => {
+        let r = cachedRanges[i]
+        if (!r) {
+            r = staticRangeOfHighlightSpan(spans[i])
+            cachedRanges[i] = r
+        }
+        return r
+    }
+
+    const addInterval = (from: number, to: number): void => {
+        for (let i = from; i < to; i++) {
+            addHighlightRange(spans[i].highlight, getRange(i))
+        }
+    }
+
+    const removeInterval = (from: number, to: number): void => {
+        for (let i = from; i < to; i++) {
+            const r = cachedRanges[i]
+            if (r) deleteHighlightRange(spans[i].highlight, r)
+        }
+    }
+
+    const applySlice = (nextStart: number, nextEnd: number): void => {
+        if (nextStart === activeStart && nextEnd === activeEnd) return
+        if (nextEnd <= activeStart || nextStart >= activeEnd) {
+            removeInterval(activeStart, activeEnd)
+            addInterval(nextStart, nextEnd)
+        } else {
+            if (nextStart > activeStart) removeInterval(activeStart, nextStart)
+            if (nextEnd < activeEnd) removeInterval(nextEnd, activeEnd)
+            if (nextStart < activeStart) addInterval(nextStart, activeStart)
+            if (nextEnd > activeEnd) addInterval(activeEnd, nextEnd)
+        }
+        activeStart = nextStart
+        activeEnd = nextEnd
+    }
+
+    const update = (): void => {
+        const [nextStart, nextEnd] = computeVisibleSlice(root, spans, clipAncestors, win)
+        applySlice(nextStart, nextEnd)
+    }
+
+    update()
+
+    let rafId: number | undefined
+    const scheduleUpdate = (): void => {
+        if (rafId !== undefined) return
+        rafId = win.requestAnimationFrame(() => {
+            rafId = undefined
+            update()
+        })
+    }
+
+    win.addEventListener('scroll', scheduleUpdate, { passive: true })
+    win.addEventListener('resize', scheduleUpdate, { passive: true })
+    for (const el of scrollAncestors) {
+        el.addEventListener('scroll', scheduleUpdate, { passive: true })
+    }
+
+    let resizeObserver: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+        resizeObserver = new ResizeObserver(scheduleUpdate)
+        resizeObserver.observe(root)
+        for (const el of clipAncestors) {
+            resizeObserver.observe(el)
+        }
+    }
+
+    return () => {
+        if (rafId !== undefined) {
+            win.cancelAnimationFrame(rafId)
+            rafId = undefined
+        }
+        win.removeEventListener('scroll', scheduleUpdate)
+        win.removeEventListener('resize', scheduleUpdate)
+        for (const el of scrollAncestors) {
+            el.removeEventListener('scroll', scheduleUpdate)
+        }
+        resizeObserver?.disconnect()
+        applySlice(0, 0)
+    }
+}
+
+/** Below this token count, register all highlights rather than only the visible ones. */
+const VIEWPORT_TOKENS_THRESHOLD = 200
 
 /** Highlights Lean 4 syntax in all DOM text descendants of `ref`
  * using the TextMate grammar in `vscode-lean4`.
@@ -280,14 +490,20 @@ function registerHighlightRanges(ranges: [HighlightKind, AbstractRange][]): () =
  *
  * Uses `CSS.highlights` to style the text—the DOM is not modified.
  * Does nothing if `enabled` is `false`,
- * or if `CSS.highlights` is not supported by the browswer. */
+ * or if `CSS.highlights` is not supported by the browser.
+ *
+ * For large code blocks (over 200 tokens),
+ * only visible ranges (overlapping the viewport) are registered in `CSS.highlights`. */
 export function useSyntaxHighlighting(ref: React.RefObject<HTMLElement | null>, dep: unknown, enabled = true): void {
     React.useLayoutEffect(() => {
         if (!enabled || !supportsRequiredApi()) return
         const root = ref.current
         if (!root) return
-        const ranges = buildHighlightRanges(root)
-        if (ranges.length === 0) return
-        return registerHighlightRanges(ranges)
+        const spans = buildHighlightSpans(root)
+        if (spans.length === 0) return
+        if (spans.length <= VIEWPORT_TOKENS_THRESHOLD) {
+            return registerHighlights(spans)
+        }
+        return registerVisibleHighlights(root, spans)
     }, [ref, dep, enabled])
 }
