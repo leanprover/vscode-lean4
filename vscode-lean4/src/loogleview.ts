@@ -43,6 +43,13 @@ export class LoogleView implements Disposable {
             },
         )
 
+        const messageListener = webviewPanel.webview.onDidReceiveMessage((message: { command?: unknown }) => {
+            if (message.command === 'close') {
+                webviewPanel.dispose()
+            }
+        })
+        webviewPanel.onDidDispose(() => messageListener.dispose())
+
         webviewPanel.webview.html = `
             <!DOCTYPE html>
             <html>
@@ -64,11 +71,11 @@ export class LoogleView implements Disposable {
                 <script defer type="module" nonce="inline">
                     document.getElementById("loogleviewRoot").innerHTML = await (await fetch("${this.webviewUri(webviewPanel, 'dist', 'loogleview', 'static', 'index.html')}")).text()
                 </script>
-                <link rel="stylesheet" href="${this.webviewUri(webviewPanel, 'dist', 'loogleview', 'static', 'index.css')}">
                 <link rel="stylesheet" id="vscode-codicon-stylesheet" href="${this.webviewUri(webviewPanel, 'dist', 'loogleview', 'static', 'codicons', 'codicon.css')}">
+                <link rel="stylesheet" href="${this.webviewUri(webviewPanel, 'dist', 'loogleview', 'static', 'index.css')}">
             </head>
             <body>
-                <div id="loogleviewRoot" style="min-width: 50em"></div>
+                <div id="loogleviewRoot"></div>
                 <script defer
                     nonce="inline"
                     src="${this.webviewUri(webviewPanel, 'dist/loogleview.js')}"

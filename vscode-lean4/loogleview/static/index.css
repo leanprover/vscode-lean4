@@ -1,97 +1,472 @@
-.loader {
-    display: inline-block;
-    margin-left: 8px;
-    border: 4px solid #f3f3f3; /* Light grey */
-    border-top: 4px solid #3498db; /* Blue */
-    border-radius: 50%;
-    width: 16px;
-    height: 16px;
-    animation: spin 2s linear infinite;
+/*
+ * All colors come from the VS Code theme so that the view fits light, dark and high contrast themes.
+ * The extension supports VS Code versions with Chromium 102, so newer CSS features
+ * (`color-mix`, nesting, `:has`) are not available here.
+ */
+:root {
+    --lv-border: var(
+        --vscode-widget-border,
+        var(--vscode-editorWidget-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.35)))
+    );
+    --lv-surface: var(--vscode-editorWidget-background, transparent);
+    --lv-muted: var(--vscode-descriptionForeground, var(--vscode-foreground));
+    --lv-code-font: var(--vscode-editor-font-family, monospace);
+    --lv-code-size: var(--vscode-editor-font-size, 1em);
+    --lv-radius: 8px;
+    --lv-radius-sm: 4px;
 }
 
-@keyframes spin {
-    0% {
-        transform: rotate(0deg);
-    }
-    100% {
-        transform: rotate(360deg);
-    }
+[hidden] {
+    display: none !important;
 }
 
-.hidden {
-    display: none;
-}
-
-.query-label {
-    display: block;
+.loogle {
+    box-sizing: border-box;
+    max-width: 60rem;
+    margin: 0 auto;
+    padding: 28px 0 48px;
     color: var(--vscode-foreground);
-    cursor: pointer;
+    font-family: var(--vscode-font-family);
     font-size: var(--vscode-font-size);
-    line-height: normal;
-    margin-bottom: 2px;
+    line-height: 1.5;
 }
 
-.query-container {
-    display: flex;
-    align-items: center;
+.loogle p {
+    margin: 0;
+}
+
+.loogle a {
+    color: var(--vscode-textLink-foreground);
+    text-decoration: none;
+}
+
+.loogle a:hover {
+    color: var(--vscode-textLink-activeForeground);
+    text-decoration: underline;
+}
+
+.loogle code {
+    padding: 1px 4px;
+    border-radius: var(--lv-radius-sm);
+    color: var(--vscode-textPreformat-foreground, inherit);
+    background: var(--vscode-textPreformat-background, var(--vscode-textCodeBlock-background));
+    font-family: var(--lv-code-font);
+    font-size: 0.95em;
+}
+
+.loogle kbd {
+    display: inline-block;
+    box-sizing: border-box;
+    min-width: 1.7em;
+    margin: 0 1px;
+    padding: 0 5px;
+    border: 1px solid var(--vscode-keybindingLabel-border, var(--lv-border));
+    border-bottom-color: var(--vscode-keybindingLabel-bottomBorder, var(--lv-border));
+    border-radius: var(--lv-radius-sm);
+    color: var(--vscode-keybindingLabel-foreground, inherit);
+    background: var(--vscode-keybindingLabel-background, transparent);
+    box-shadow: none;
+    font-family: var(--vscode-font-family);
+    font-size: 0.85em;
+    line-height: 1.5;
+    text-align: center;
+    vertical-align: baseline;
+}
+
+/* Title */
+
+.hero {
+    margin-bottom: 20px;
+}
+
+.hero-title {
+    margin: 0;
+    padding: 0;
+    border: none;
+    font-size: 2em;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+}
+
+.hero-tagline {
+    margin-top: 4px;
+    color: var(--lv-muted);
+    font-size: 1.1em;
+}
+
+/* Search */
+
+.search {
+    margin-bottom: 24px;
 }
 
 .input-container {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    width: 70ch;
-
+    gap: 2px;
     box-sizing: border-box;
-    position: relative;
-    flex-direction: row;
+    min-height: 42px;
+    padding: 4px 5px 4px 12px;
+    border: 1px solid var(--vscode-input-border, var(--lv-border));
+    border-radius: var(--lv-radius);
     color: var(--vscode-input-foreground);
     background: var(--vscode-input-background);
-    border-radius: 2px;
-    border: 1px solid var(--vscode-dropdown-border);
-    height: 26px;
-    min-width: 100px;
-    font-family: var(--vscode-font-family);
-    outline: none;
-    user-select: none;
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent);
+    transition: border-color 0.15s;
 }
 
-.input-container:focus-within:not([disabled]) {
+.input-container:focus-within {
     border-color: var(--vscode-focusBorder);
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+.search-leading {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    margin-right: 8px;
+    color: var(--vscode-input-placeholderForeground, var(--lv-muted));
+}
+
+.loader {
+    display: none;
+    flex: none;
+    box-sizing: border-box;
+    width: 14px;
+    height: 14px;
+    /*
+     * A faint neutral gray for the track. The border color of a theme can be the same as its input background,
+     * and the progress color of a theme can be a gray.
+     */
+    border: 2px solid rgba(128, 128, 128, 0.25);
+    border-top-color: var(--vscode-progressBar-background, var(--vscode-focusBorder));
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+
+/*
+ * While a query runs, the spinner replaces the search icon.
+ * The selectors that hide or resize a codicon must be more specific than `.codicon[class*='codicon-']`.
+ */
+.input-container.is-loading .loader {
+    display: block;
+}
+
+.input-container.is-loading .search-icon.codicon {
+    display: none;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.query-wrapper {
+    position: relative;
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-width: 0;
 }
 
 [contenteditable='true'].single-line {
-    white-space: nowrap;
-    width: 60ch;
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
-    outline: none;
-
-    height: calc(100% - 4px);
-    margin-top: auto;
-    margin-bottom: auto;
     border: none;
-    padding: 0 9px;
-    font-size: var(--vscode-font-size);
-    line-height: normal;
+    outline: none;
+    font-family: var(--lv-code-font);
+    font-size: var(--lv-code-size);
+    line-height: 1.6;
+    white-space: nowrap;
 }
+
 [contenteditable='true'].single-line br {
     display: none;
 }
+
 [contenteditable='true'].single-line * {
     display: inline;
     white-space: nowrap;
 }
 
-vscode-button {
-    vertical-align: middle;
+.query-placeholder {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: none;
+    overflow: hidden;
+    color: var(--vscode-input-placeholderForeground, var(--lv-muted));
+    font-family: var(--lv-code-font);
+    font-size: var(--lv-code-size);
+    line-height: 1.6;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
 }
 
-.input-buttons {
-    display: inline-flex;
-    margin-left: 0.5em;
-    margin-right: 0.5em;
+.is-empty .query-placeholder {
+    display: block;
 }
 
-#suggestions a {
-    text-decoration: var(--text-link-decoration);
+.input-container vscode-icon {
+    flex: none;
+}
+
+.primary-button {
+    flex: none;
+    margin-left: 6px;
+    padding: 6px 14px;
+    border: 1px solid var(--vscode-button-border, transparent);
+    border-radius: 6px;
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    font-weight: 600;
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+.primary-button:hover {
+    background: var(--vscode-button-hoverBackground);
+}
+
+.primary-button:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 2px;
+}
+
+.loogle .search-hint {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 2px 16px;
+    margin-top: 8px;
+    padding: 0 2px;
+    color: var(--lv-muted);
+    font-size: 0.9em;
+}
+
+.search-keys kbd {
+    margin-left: 10px;
+}
+
+.search-keys kbd:first-child,
+.search-keys kbd + kbd {
+    margin-left: 1px;
+}
+
+/* Status and errors */
+
+.loogle .status {
+    margin-bottom: 20px;
+    color: var(--lv-muted);
+}
+
+.callout {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 20px;
+    padding: 10px 14px;
+    border: 1px solid var(--lv-border);
+    border-radius: var(--lv-radius);
+    background: var(--lv-surface);
+}
+
+.callout .codicon {
+    flex: none;
+    margin-top: 2px;
+}
+
+.callout-error {
+    border-color: var(--vscode-inputValidation-errorBorder, var(--lv-border));
+    background: var(--vscode-inputValidation-errorBackground, var(--lv-surface));
+}
+
+.callout-error .codicon {
+    color: var(--vscode-errorForeground);
+}
+
+.callout-text {
+    min-width: 0;
+    color: var(--vscode-inputValidation-errorForeground, var(--vscode-foreground));
+    font-family: var(--lv-code-font);
+    font-size: var(--lv-code-size);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* Sections */
+
+.loogle section + section,
+.loogle .footer {
+    margin-top: 28px;
+}
+
+.section-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+    padding: 0;
+    border: none;
+    color: var(--lv-muted);
+    font-size: 0.85em;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.count-badge {
+    padding: 0 7px;
+    border: 1px solid var(--vscode-contrastBorder, transparent);
+    border-radius: 9999px;
+    color: var(--vscode-badge-foreground);
+    background: var(--vscode-badge-background);
+    font-size: 0.95em;
+    letter-spacing: 0;
+    line-height: 1.6;
+}
+
+/* Results */
+
+.result-list {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--lv-border);
+    border-radius: var(--lv-radius);
+    background: var(--lv-surface);
+    list-style: none;
+}
+
+.result {
+    padding: 10px 14px;
+}
+
+.result + .result {
+    border-top: 1px solid var(--lv-border);
+}
+
+.result:hover {
+    background: var(--vscode-list-hoverBackground, transparent);
+}
+
+.result-signature {
+    /* Hanging indent: wrapped lines of a long type start to the right of the name. */
+    padding-left: 2ch;
+    font-family: var(--lv-code-font);
+    font-size: var(--lv-code-size);
+    line-height: 1.5;
+    text-indent: -2ch;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.result-name {
+    font-weight: 600;
+}
+
+.result-module {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 3px;
+    color: var(--lv-muted);
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+}
+
+.result-module .codicon.codicon-file-code {
+    flex: none;
+    font-size: 14px;
+}
+
+/* Query chips: example queries and suggestions that start a search */
+
+.query-suggestion {
+    display: inline-block;
+    max-width: 100%;
+    margin: 1px 0;
+    padding: 1px 8px;
+    border: 1px solid var(--lv-border);
+    border-radius: 6px;
+    color: var(--vscode-textLink-foreground);
+    background: var(--vscode-textCodeBlock-background, transparent);
+    font-family: var(--lv-code-font);
+    font-size: 0.95em;
+    line-height: 1.5;
+    text-align: left;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    transition: border-color 0.15s;
+}
+
+.query-suggestion:hover {
+    border-color: var(--vscode-focusBorder);
+    color: var(--vscode-textLink-activeForeground);
+}
+
+.query-suggestion:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+}
+
+.chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* Usage */
+
+.usage-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    gap: 12px;
+}
+
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 14px 16px;
+    border: 1px solid var(--lv-border);
+    border-radius: var(--lv-radius);
+    background: var(--lv-surface);
+}
+
+.card-wide {
+    grid-column: 1 / -1;
+}
+
+.card-title {
+    margin: 0;
+    font-size: 1.05em;
+    font-weight: 600;
+}
+
+/* Footer */
+
+.footer {
+    padding-top: 16px;
+    border-top: 1px solid var(--lv-border);
+    color: var(--lv-muted);
+    font-size: 0.9em;
 }

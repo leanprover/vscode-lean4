@@ -72,18 +72,19 @@ function getScriptArg(name: string): string {
 }
 
 class LoogleView {
+    private queryContainer = document.getElementById('query-container')!
     private queryInput = document.getElementById('query-text-field')!
     private findButton = document.getElementById('find-button')!
     private previousQueryButton = document.getElementById('previous-query-button')!
     private nextQueryButton = document.getElementById('next-query-button')!
-    private closeTabTrigger = document.getElementById('close-tab')!
     private header = document.getElementById('header')!
     private error = document.getElementById('error')!
-    private resultHeader = document.getElementById('result-header')!
+    private errorText = document.getElementById('error-text')!
+    private resultSection = document.getElementById('result-section')!
+    private resultCount = document.getElementById('result-count')!
     private results = document.getElementById('results')!
-    private suggestionHeader = document.getElementById('suggestion-header')!
+    private suggestionSection = document.getElementById('suggestion-section')!
     private suggestions = document.getElementById('suggestions')!
-    private spinner = document.getElementById('spinner')!
 
     private initialQuery = getScriptArg('initial-query')
     private staticSuggestions = Array.from(document.getElementsByClassName('query-suggestion'))
@@ -116,6 +117,8 @@ class LoogleView {
             view.setQuery(nextQuery)
         })
 
+        view.queryInput.addEventListener('input', () => view.updatePlaceholder())
+
         view.queryInput.addEventListener('keydown', event => {
             if (event.key === 'Enter') {
                 view.findButton.click()
@@ -132,7 +135,7 @@ class LoogleView {
         })
 
         for (const querySuggestionElement of view.staticSuggestions) {
-            if (!(querySuggestionElement instanceof HTMLElement) || querySuggestionElement.tagName !== 'A') {
+            if (!(querySuggestionElement instanceof HTMLButtonElement)) {
                 continue
             }
             const querySuggestion = querySuggestionElement.innerText
@@ -145,7 +148,9 @@ class LoogleView {
 
         window.addEventListener('keydown', event => {
             if (event.key === 'Escape') {
-                view.closeTabTrigger.click()
+                // VS Code ignores untrusted clicks on `command:` links in webviews,
+                // so the extension closes the panel for us.
+                vscodeApi.postMessage({ command: 'close' })
                 event.preventDefault()
             }
         })
@@ -157,7 +162,12 @@ class LoogleView {
 
     private setQuery(query: string) {
         this.rewriter.resetAbbreviations()
-        this.queryInput.innerHTML = query
+        this.queryInput.textContent = query
+        this.updatePlaceholder()
+    }
+
+    private updatePlaceholder() {
+        this.queryContainer.classList.toggle('is-empty', this.queryInput.innerText.trim().length === 0)
     }
 
     private async runLoogleQuery(query: string) {
@@ -200,17 +210,20 @@ class LoogleView {
     }
 
     private createQuerySuggestionNode(querySuggestion: string): HTMLElement {
-        const link = document.createElement('a')
-        link.href = 'javascript:void(0)'
-        link.innerText = querySuggestion
-        link.addEventListener('click', () => this.runSuggestion(querySuggestion))
-        return link
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'query-suggestion'
+        button.innerText = querySuggestion
+        button.addEventListener('click', () => this.runSuggestion(querySuggestion))
+        return button
     }
 
     private createHitNameNode(name: string, module: string): HTMLElement {
         // This is not correct (consider e.g. escaped dots in french quotes) but it should be good enough for now.
         const docUrl = `https://leanprover-community.github.io/mathlib4_docs/${encodeURIComponent(module.replace(new RegExp(/\./, 'g'), '/'))}.html#${encodeURIComponent(name)}`
         const link = document.createElement('a')
+        link.className = 'result-name'
+        link.title = 'Show documentation'
         link.innerText = name
         link.setAttribute('href', `command:simpleBrowser.show?${encodeURIComponent(JSON.stringify([docUrl]))}`)
         return link
@@ -223,26 +236,38 @@ class LoogleView {
 
     private displayError(errorText: string) {
         this.error.hidden = errorText.length === 0
-        this.error.innerText = errorText
+        this.errorText.textContent = errorText
+    }
+
+    private createHitNode(hit: LoogleHit): HTMLElement {
+        const signature = document.createElement('div')
+        signature.className = 'result-signature'
+        signature.appendChild(this.createHitNameNode(hit.name, hit.module))
+        signature.appendChild(document.createTextNode(` ${hit.type.trim()}`))
+
+        const moduleIcon = document.createElement('i')
+        moduleIcon.className = 'codicon codicon-file-code'
+        moduleIcon.setAttribute('aria-hidden', 'true')
+        const moduleName = document.createElement('span')
+        moduleName.textContent = hit.module
+        const module = document.createElement('div')
+        module.className = 'result-module'
+        module.append(moduleIcon, moduleName)
+
+        const entry = document.createElement('li')
+        entry.className = 'result'
+        entry.append(signature, module)
+        return entry
     }
 
     private displayResults(hits: LoogleHit[]) {
-        this.resultHeader.hidden = hits.length === 0
-        const resultNodes = hits.map(hit => {
-            const entry = document.createElement('li')
-            const paragraph = document.createElement('p')
-            paragraph.appendChild(this.createHitNameNode(hit.name, hit.module))
-            paragraph.appendChild(document.createTextNode(` @ ${hit.module}`))
-            paragraph.appendChild(document.createElement('br'))
-            paragraph.appendChild(document.createTextNode(hit.type))
-            entry.appendChild(paragraph)
-            return entry
-        })
-        this.results.replaceChildren(...resultNodes)
+        this.resultSection.hidden = hits.length === 0
+        this.resultCount.textContent = hits.length.toString()
+        this.results.replaceChildren(...hits.map(hit => this.createHitNode(hit)))
     }
 
     private displaySuggestions(suggestions: string[]) {
-        this.suggestionHeader.hidden = suggestions.length === 0
+        this.suggestionSection.hidden = suggestions.length === 0
         const suggestionNodes = suggestions.map(suggestion => {
             const entry = document.createElement('li')
             entry.appendChild(this.createQuerySuggestionNode(suggestion))
@@ -252,12 +277,12 @@ class LoogleView {
     }
 
     private async withSpinner<T>(fn: () => Promise<T>): Promise<T> {
-        this.spinner.classList.remove('hidden')
+        this.queryContainer.classList.add('is-loading')
         try {
             const r = await fn()
             return r
         } finally {
-            this.spinner.classList.add('hidden')
+            this.queryContainer.classList.remove('is-loading')
         }
     }
 }
