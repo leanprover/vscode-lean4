@@ -201,6 +201,11 @@
                     "default": "Sort by proximity to text cursor",
                     "markdownDescription": "Set the sort order of 'All Messages' in the InfoView."
                 },
+                "lean4.infoview.highlightSyntax": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Enable syntax highlighting of Lean code in the InfoView."
+                },
                 "lean4.showSetupWarnings": {
                     "type": "boolean",
                     "default": true,

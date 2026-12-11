@@ -244,6 +244,11 @@ select {
     background-color: var(--vscode-textCodeBlock-background);
 }
 
+/* Markdown code blocks */
+.markdown-pre > code {
+    display: block;
+}
+
 .vscode-high-contrast .inserted-text {
     border: thin solid var(--vscode-diffEditor-insertedTextBorder);
 }

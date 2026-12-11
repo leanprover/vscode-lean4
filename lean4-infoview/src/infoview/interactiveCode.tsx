@@ -10,21 +10,17 @@ import {
     TaggedText,
     TaggedText_stripTags,
 } from '@leanprover/infoview-api'
-// @ts-ignore
-import leanHljs from 'highlightjs-lean'
-import ReactMarkdown from 'react-markdown'
-import { Light as SyntaxHighlighter } from 'react-syntax-highlighter'
+import ReactMarkdown, { Components, ExtraProps } from 'react-markdown'
 import rehypeMathjax from 'rehype-mathjax'
 import remarkMath from 'remark-math'
 import { Location } from 'vscode-languageserver-protocol'
-import { EditorContext } from './contexts'
+import { ConfigContext, EditorContext } from './contexts'
 import { GoalsLocation, LocationsContext, SelectableLocationSettings, useSelectableLocation } from './goalLocation'
 import { useHoverHighlight } from './hoverHighlight'
 import { useRpcSession } from './rpcSessions'
+import { useSyntaxHighlighting } from './syntaxHighlight'
 import { useHoverTooltip, useToggleableTooltip } from './tooltips'
 import { LogicalDomContext, mapRpcError, useAsync, useEvent, useLogicalDomObserver, useOnClickOutside } from './util'
-
-SyntaxHighlighter.registerLanguage('lean', leanHljs)
 
 export interface InteractiveTextComponentProps<T> {
     fmt: TaggedText<T>
@@ -67,6 +63,35 @@ interface TypePopupContentsProps {
     info: SubexprInfo
 }
 
+const MARKDOWN_REMARK_PLUGINS = [remarkMath]
+const MARKDOWN_REHYPE_PLUGINS = [rehypeMathjax]
+const MARKDOWN_COMPONENTS: Components = {
+    pre: function MarkdownPre(props: React.JSX.IntrinsicElements['pre'] & ExtraProps): React.JSX.Element {
+        const { node: _node, className, ...rest } = props
+        return <pre {...rest} className={(className ? className + ' ' : '') + 'markdown-pre'} />
+    },
+    code: function MarkdownCode(props: React.JSX.IntrinsicElements['code'] & ExtraProps): React.JSX.Element {
+        const { children, className, node: _node, ...rest } = props
+        const config = React.useContext(ConfigContext)
+        const ref = React.useRef<HTMLElement>(null)
+        const code = children ? String(children).replace(/\n$/, '') : ''
+        const langMatch = /language-(\S+)/.exec(className || '')
+        const lang = langMatch?.[1].toLowerCase()
+        const isLean = lang === 'lean' || lang === 'lean4'
+        useSyntaxHighlighting(ref, code, config.highlightSyntax && isLean && code.length > 0)
+        if (!children) return <code {...rest} className={className} />
+        return (
+            <code
+                {...rest}
+                ref={ref}
+                className={(className ? className + ' ' : '') + 'font-code pre-wrap overflow-x-auto'}
+            >
+                {code}
+            </code>
+        )
+    },
+}
+
 /**
  * Parse the `contents` as Markdown and render the result.
  *
@@ -78,32 +103,9 @@ export function Markdown({ contents }: { contents: string }): React.JSX.Element 
     return (
         <ReactMarkdown
             children={contents}
-            remarkPlugins={[remarkMath]}
-            rehypePlugins={[rehypeMathjax]}
-            components={{
-                code(props) {
-                    const { children, className, node, ...rest } = props
-                    if (!children) return <code {...rest} className={className} />
-                    const lang = /language-(\w+)/.exec(className || '')
-                    // NOTE: Instead of `react-syntax-highlighter`, we could use
-                    // - `rehype-starrynight` with the TextMate grammar in this repo
-                    // - the Lean server's semantic token capability,
-                    //   if we had code to highlight semantic tokens in the infoview
-                    //   (especially in the tactic state)
-                    return (
-                        // @ts-ignore
-                        <SyntaxHighlighter
-                            {...rest}
-                            language={lang ? lang[1] : 'lean'}
-                            children={String(children).replace(/\n$/, '')}
-                            codeTagProps={{ className: (className || '') + ' font-code overflow-x-auto' }}
-                            wrapLongLines={true}
-                            PreTag="span"
-                            useInlineStyles={false}
-                        />
-                    )
-                },
-            }}
+            remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+            rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+            components={MARKDOWN_COMPONENTS}
         />
     )
 }
@@ -365,12 +367,15 @@ export type InteractiveCodeProps = InteractiveTextComponentProps<HighlightedSube
 
 /** Displays a {@link CodeWithInfos} obtained via RPC from the Lean server. */
 export function InteractiveCode(props: InteractiveCodeProps) {
+    const config = React.useContext(ConfigContext)
+    const ref = React.useRef<HTMLSpanElement>(null)
+    useSyntaxHighlighting(ref, props.fmt, config.highlightSyntax)
     if ('text' in props.fmt && props.fmt.text === '') {
         // Avoid creating empty spans
         return <></>
     }
     return (
-        <span className="font-code">
+        <span ref={ref} className="font-code">
             <InteractiveTaggedText {...props} InnerTagUi={InteractiveCodeTag} />
         </span>
     )
