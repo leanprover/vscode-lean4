@@ -43,6 +43,13 @@ export class LoogleView implements Disposable {
             },
         )
 
+        const messageListener = webviewPanel.webview.onDidReceiveMessage((message: { command?: unknown }) => {
+            if (message.command === 'close') {
+                webviewPanel.dispose()
+            }
+        })
+        webviewPanel.onDidDispose(() => messageListener.dispose())
+
         webviewPanel.webview.html = `
             <!DOCTYPE html>
             <html>

@@ -77,7 +77,6 @@ class LoogleView {
     private findButton = document.getElementById('find-button')!
     private previousQueryButton = document.getElementById('previous-query-button')!
     private nextQueryButton = document.getElementById('next-query-button')!
-    private closeTabTrigger = document.getElementById('close-tab')!
     private header = document.getElementById('header')!
     private error = document.getElementById('error')!
     private errorText = document.getElementById('error-text')!
@@ -149,7 +148,9 @@ class LoogleView {
 
         window.addEventListener('keydown', event => {
             if (event.key === 'Escape') {
-                view.closeTabTrigger.click()
+                // VS Code ignores untrusted clicks on `command:` links in webviews,
+                // so the extension closes the panel for us.
+                vscodeApi.postMessage({ command: 'close' })
                 event.preventDefault()
             }
         })
