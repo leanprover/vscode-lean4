@@ -253,6 +253,11 @@
                     "default": false,
                     "markdownDescription": "Fold all proofs in a Lean file when you open the file. Proofs that contain the text cursor stay unfolded. Requires Lean 4.37.0 or newer."
                 },
+                "lean4.foldPrivateByDefault": {
+                    "type": "boolean",
+                    "default": false,
+                    "markdownDescription": "Fold all private code in a Lean file when you open the file: proofs, private declarations, and the values of public definitions that importers cannot see. Code that contains the text cursor stays unfolded. Requires Lean 4.38.0 or newer."
+                },
                 "lean4.logging.enabled": {
                     "type": "boolean",
                     "default": false,
@@ -830,6 +835,18 @@
                 "description": "Unfolds all proofs in the focused Lean file. Requires Lean 4.37.0 or newer."
             },
             {
+                "command": "lean4.foldAllPrivate",
+                "category": "Lean 4",
+                "title": "Fold All Private Code",
+                "description": "Folds all code in the focused Lean file that importers of the module cannot see: proofs, private declarations, and the values of public definitions that are not exposed. Requires Lean 4.38.0 or newer."
+            },
+            {
+                "command": "lean4.unfoldAllPrivate",
+                "category": "Lean 4",
+                "title": "Unfold All Private Code",
+                "description": "Unfolds all code in the focused Lean file that 'Fold All Private Code' folds. Requires Lean 4.38.0 or newer."
+            },
+            {
                 "command": "lean4.findIdentifierInWorkspace",
                 "category": "Lean 4",
                 "title": "Find Identifier in Workspace…",
@@ -1046,6 +1063,14 @@
                 },
                 {
                     "command": "lean4.unfoldAllProofs",
+                    "when": "lean4.isLeanFeatureSetActive"
+                },
+                {
+                    "command": "lean4.foldAllPrivate",
+                    "when": "lean4.isLeanFeatureSetActive"
+                },
+                {
+                    "command": "lean4.unfoldAllPrivate",
                     "when": "lean4.isLeanFeatureSetActive"
                 },
                 {

@@ -70,9 +70,17 @@ export interface LeanModuleHierarchyImportedByParams {
 /** Lean-specific folding range kind for the values of declarations whose types are propositions. */
 export const proofFoldingRangeKind = 'proof'
 
+/**
+ * Lean-specific folding range kind for code that importers of the module cannot see:
+ * private declarations and the values of public declarations that are not exposed.
+ */
+export const privateFoldingRangeKind = 'private'
+
+export type LeanFoldingRangeKind = typeof proofFoldingRangeKind | typeof privateFoldingRangeKind
+
 export interface LeanFoldingRange extends code.FoldingRange {
-    /** Whether the language server reported this folding range with kind `proofFoldingRangeKind`. */
-    isProof?: boolean
+    /** The Lean-specific kind that the language server reported for this folding range, if any. */
+    leanKind?: LeanFoldingRangeKind
 }
 
 interface SnippetTextEdit extends ls.TextEdit {
@@ -143,14 +151,16 @@ export function patchConverters(p2cConverter: Protocol2CodeConverter, c2pConvert
     c2pConverter.asDiagnostics = async (diags, token) => async.map(diags, d => c2pConverter.asDiagnostic(d), token)
     c2pConverter.asDiagnosticsSync = diags => diags.map(d => c2pConverter.asDiagnostic(d))
 
-    // `code.FoldingRangeKind` cannot represent the Lean-specific kind `proof`,
-    // so `asFoldingRange` sets the kind of proof folding ranges to `undefined`.
-    // We record the kind in `isProof` instead.
+    // `code.FoldingRangeKind` cannot represent the Lean-specific kinds,
+    // so `asFoldingRange` sets the kind of these folding ranges to `undefined`.
+    // We record the kind in `leanKind` instead.
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const oldP2cAsFoldingRange = p2cConverter.asFoldingRange
     p2cConverter.asFoldingRange = function (protRange: ls.FoldingRange): LeanFoldingRange {
         const range: LeanFoldingRange = oldP2cAsFoldingRange.apply(this, [protRange])
-        range.isProof = protRange.kind === proofFoldingRangeKind
+        if (protRange.kind === proofFoldingRangeKind || protRange.kind === privateFoldingRangeKind) {
+            range.leanKind = protRange.kind
+        }
         return range
     }
     p2cConverter.asFoldingRanges = async function (ranges, token) {
