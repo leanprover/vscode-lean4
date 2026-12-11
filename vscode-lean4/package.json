@@ -5,7 +5,7 @@
     "version": "0.0.246",
     "publisher": "leanprover",
     "engines": {
-        "vscode": "^1.75.0"
+        "vscode": "^1.91.0"
     },
     "extensionPack": [
         "tombi-toml.tombi"
@@ -2183,7 +2183,7 @@
     "main": "./dist/extension",
     "scripts": {
         "vscode:prepublish": "webpack --env production",
-        "prebuild": "node -e \"if (require('vscode-languageclient/package.json').version !== '9.0.1') { console.error('To update vscode-languageclient, fix converters.ts and then require the new version here.'); process.exit(1) }\"",
+        "prebuild": "node -e \"const p = require('path').join(require.resolve('vscode-languageclient'), '../../../package.json'); if (JSON.parse(require('fs').readFileSync(p, 'utf8')).version !== '12.0.0') { console.error('To update vscode-languageclient, fix converters.ts and then require the new version here.'); process.exit(1) }\"",
         "build": "webpack --env production",
         "build:dev": "webpack --env development",
         "watch": "webpack --env development --watch",
@@ -2213,7 +2213,7 @@
         "markdown-it": "^14.1.0",
         "markdown-it-anchor": "^9.0.1",
         "semver": "^7.6.0",
-        "vscode-languageclient": "9.0.1",
+        "vscode-languageclient": "12.0.0",
         "zod": "^3.22.4"
     },
     "devDependencies": {
@@ -2223,7 +2223,7 @@
         "@types/node": "^20.12.12",
         "@types/semver": "^7.5.7",
         "@types/sinon": "^17.0.3",
-        "@types/vscode": "^1.75.0",
+        "@types/vscode": "^1.91.0",
         "@types/vscode-webview": "^1.57.5",
         "@vscode/test-cli": "^0.0.10",
         "@vscode/test-electron": "^2.4.1",
@@ -2242,7 +2242,7 @@
         "source-map-loader": "^5.0.0",
         "string-replace-loader": "^3.3.0",
         "ts-loader": "^9.5.1",
-        "typescript": "^5.4.5",
+        "typescript": "^5.9.3",
         "vscode-tmgrammar-test": "^0.1.3",
         "wdio-vscode-service": "^6.1.0",
         "webdriverio": "^8.40.0",

@@ -12,9 +12,11 @@
 
 import * as code from 'vscode'
 import { Code2ProtocolConverter, DidOpenTextDocumentParams, Protocol2CodeConverter } from 'vscode-languageclient'
-import { createConverter as createC2PConverter } from 'vscode-languageclient/lib/common/codeConverter'
-import { createConverter as createP2CConverter } from 'vscode-languageclient/lib/common/protocolConverter'
-import * as async from 'vscode-languageclient/lib/common/utils/async'
+// `vscode-languageclient` does not export these modules in its public API.
+// `$test/common/*` is the only entry of its `exports` map that gives access to them.
+import { createConverter as createC2PConverter } from 'vscode-languageclient/$test/common/codeConverter'
+import { createConverter as createP2CConverter } from 'vscode-languageclient/$test/common/protocolConverter'
+import * as async from 'vscode-languageclient/$test/common/utils/async'
 import * as ls from 'vscode-languageserver-protocol'
 import { automaticallyBuildDependencies } from '../config'
 
@@ -100,7 +102,7 @@ export function setDependencyBuildMode(
     return updatedParams
 }
 
-export const p2cConverter = createP2CConverter(undefined, true, true)
+export const p2cConverter = createP2CConverter(undefined, true, true, false)
 export const c2pConverter = createC2PConverter(undefined)
 
 /** Patch the given converters to support Lean-specific extensions to LSP datatypes.
@@ -209,7 +211,7 @@ export function patchConverters(p2cConverter: Protocol2CodeConverter, c2pConvert
         return oldP2CAsWorkspaceEdit.apply(this, [item, token])
     }
 
-    // Note: as of vscode-languageclient 9.0.1, there is no c2pConverter.asWorkspaceEdit.
+    // Note: as of vscode-languageclient 12.0.0, there is no c2pConverter.asWorkspaceEdit.
     // This is possibly because code.WorkspaceEdit supports features
     // that cannot be encoded in ls.WorkspaceEdit.
 

@@ -2,7 +2,9 @@
     "compilerOptions": {
         "experimentalDecorators": true,
         "resolveJsonModule": true,
-        "module": "commonjs",
+        // `vscode-languageclient` has only an `exports` map. The `node10` resolution of `commonjs` cannot read it.
+        // The files of this package are still CommonJS modules, because `package.json` has no `"type": "module"`.
+        "module": "nodenext",
         "target": "es6",
         "outDir": "out",
         // Only type-checks: `tsconfig.test.json` compiles the tests and webpack builds the extension.

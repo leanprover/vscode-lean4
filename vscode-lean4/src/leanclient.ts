@@ -5,6 +5,8 @@ import {
     EventEmitter,
     FileSystemWatcher,
     languages,
+    LogLevel,
+    LogOutputChannel,
     OutputChannel,
     Progress,
     ProgressLocation,
@@ -21,6 +23,7 @@ import {
     DidChangeTextDocumentParams,
     DidCloseTextDocumentParams,
     DocumentFilter,
+    ErrorHandler,
     Executable,
     InitializeResult,
     LanguageClient,
@@ -46,12 +49,14 @@ import {
     isLoggingEnabled,
     loggingDir,
     serverArgs,
+    serverTrace,
     shouldAutofocusOutput,
 } from './config'
 // @ts-ignore
 import * as fs from 'fs'
 import { glob } from 'glob'
 import * as semver from 'semver'
+import { Readable } from 'stream'
 import { DiagnosticChangeEvent, LeanClientDiagnosticCollection } from './diagnostics'
 import { formatCommandExecutionOutput } from './utils/batch'
 import {
@@ -132,31 +137,71 @@ export interface FoldingRangesProvidedEvent {
     ranges: LeanFoldingRange[] | undefined
 }
 
-// vscode-languageclient writes `[Error - <time>] Server process exited with code 0.`
-// each time that the server stops normally (for example at a restart). This is not an error.
-const CLEAN_EXIT_NOISE = /Server process exited with code 0\.$/
-function filterCleanServerExit(channel: OutputChannel): OutputChannel {
+// vscode-languageclient writes this message each time that the server stops normally (for example at a restart).
+const CLEAN_EXIT_NOISE = 'Server process exited successfully'
+
+/**
+ * Lets `vscode-languageclient` write to the plain output channel `channel`.
+ *
+ * Since version 10, the library needs a `LogOutputChannel`. VS Code puts a timestamp and a log level
+ * before each write to a `LogOutputChannel`, also before the text that the extension writes.
+ * So that the output channel keeps its format, this adapter writes the log messages of the library
+ * to `channel` in the format of `vscode-languageclient` 9.
+ *
+ * The library traces the LSP messages only if the log level of its channel is `Trace`.
+ * Thus the log level of the adapter is `Trace` if the setting `lean4.trace.server` is not `off`.
+ *
+ * `dispose` releases only the resources of the adapter. It does not dispose `channel`.
+ */
+function asLogOutputChannel(channel: OutputChannel): LogOutputChannel {
+    const currentLogLevel = () => (serverTrace() === 'off' ? LogLevel.Info : LogLevel.Trace)
+    let logLevel = currentLogLevel()
+    const logLevelEmitter = new EventEmitter<LogLevel>()
+    const configListener = workspace.onDidChangeConfiguration(e => {
+        if (!e.affectsConfiguration('lean4.trace.server')) return
+        logLevel = currentLogLevel()
+        logLevelEmitter.fire(logLevel)
+    })
+    const log = (level: string) => (message: string | Error) => {
+        if (message === CLEAN_EXIT_NOISE) return
+        channel.appendLine(`[${level.padEnd(5)} - ${new Date().toLocaleTimeString()}] ${message}`)
+    }
     return {
         get name() {
             return channel.name
         },
-        append: v => channel.append(v),
-        appendLine: v => {
-            if (CLEAN_EXIT_NOISE.test(v)) return
-            channel.appendLine(v)
+        get logLevel() {
+            return logLevel
         },
+        onDidChangeLogLevel: logLevelEmitter.event,
+        trace: log('Trace'),
+        debug: log('Debug'),
+        info: log('Info'),
+        warn: log('Warn'),
+        error: log('Error'),
+        append: v => channel.append(v),
+        appendLine: v => channel.appendLine(v),
         replace: v => channel.replace(v),
         clear: () => channel.clear(),
         show: channel.show.bind(channel),
         hide: () => channel.hide(),
-        dispose: () => channel.dispose(),
+        dispose: () => {
+            configListener.dispose()
+            logLevelEmitter.dispose()
+        },
     }
+}
+
+/** Writes the data of the output stream `input` of the server process to `channel`. */
+function appendDataTo(input: Readable, channel: OutputChannel) {
+    input.on('data', (data: Buffer | string) => channel.append(data.toString()))
 }
 
 export class LeanClient implements Disposable {
     running: boolean
     private client: LanguageClient | undefined
     private outputChannel: OutputChannel
+    private clientOutputChannel: LogOutputChannel
     folderUri: ExtUri
     private subFolderExclusions: FileUri[] | undefined
     private subscriptions: Disposable[] = []
@@ -214,6 +259,8 @@ export class LeanClient implements Disposable {
     static async init(folderUri: ExtUri, outputChannel: OutputChannel): Promise<LeanClient> {
         const c = new LeanClient()
         c.outputChannel = outputChannel
+        c.clientOutputChannel = asLogOutputChannel(outputChannel)
+        c.subscriptions.push(c.clientOutputChannel)
         c.folderUri = folderUri
         c.subscriptions.push(new Disposable(() => c.staleDepNotifier?.dispose()))
         await c.registerRestartServerNotificationWatchers()
@@ -562,7 +609,10 @@ export class LeanClient implements Disposable {
             toolchainOverrideResult.kind === 'Override' ? toolchainOverrideResult.toolchain : undefined
 
         await this.updateSubFolderExclusions()
-        this.client = await this.setupClient(toolchainOverride)
+        let connectionClosed = false
+        this.client = await this.setupClient(toolchainOverride, () => {
+            connectionClosed = true
+        })
 
         let insideRestart = true
         try {
@@ -573,7 +623,8 @@ export class LeanClient implements Disposable {
                     if (!insideRestart) {
                         this.restartedEmitter.fire(undefined)
                     }
-                } else if (s.newState === State.Stopped) {
+                } else if (s.newState === State.Stopped || s.newState === State.StartFailed) {
+                    // Before vscode-languageclient 10, the state of a failed start was also `State.Stopped`.
                     this.running = false
                     if (!this.noPrompt) {
                         // only raise this event and show the message if we are not the ones
@@ -607,9 +658,16 @@ export class LeanClient implements Disposable {
             // if we got this far then the client is happy so we are running!
             this.running = true
         } catch (error) {
-            const msg = '' + error
-            this.outputChannel.appendLine(msg)
-            this.serverFailedEmitter.fire(msg)
+            // If the connection to the server closed during the start (for example because the server process ended),
+            // the handler of `State.StartFailed` above already told the user that the server stopped.
+            // The user can then restart the server, so this is not a failure of the client.
+            if (!connectionClosed) {
+                const msg = '' + error
+                this.outputChannel.appendLine(msg)
+                this.serverFailedEmitter.fire(msg)
+                // The handler of `serverFailed` disposes this client.
+                return
+            }
             insideRestart = false
         }
 
@@ -635,9 +693,10 @@ export class LeanClient implements Disposable {
         this.client.onNotification(starHandler as any, () => {})
 
         // Reveal the standard error output channel when the server prints something to stderr.
-        // The vscode-languageclient library already takes care of writing it to the output channel.
+        // `stdioOptions` in `obtainClientOptions` already writes it to the output channel.
         let stderrMsgBoxVisible = false
-        ;(this.client as any)._serverProcess.stderr.on('data', async (chunk: Buffer) => {
+        // There is no server process if the start failed.
+        this.client.serverProcess?.stderr?.on('data', async (chunk: Buffer) => {
             if (shouldAutofocusOutput()) {
                 this.client?.outputChannel.show(true)
             } else if (!stderrMsgBoxVisible) {
@@ -668,6 +727,7 @@ export class LeanClient implements Disposable {
         const isImportsOutdatedError = params.diagnostics.some(
             d =>
                 d.severity === DiagnosticSeverity.Error &&
+                typeof d.message === 'string' &&
                 d.message.includes('Imports are out of date and must be rebuilt') &&
                 d.range.start.line === 0 &&
                 d.range.start.character === 0 &&
@@ -898,7 +958,13 @@ export class LeanClient implements Disposable {
         }
 
         return {
-            outputChannel: filterCleanServerExit(this.outputChannel),
+            outputChannel: this.clientOutputChannel,
+            // Write the output of the server process to the output channel without changes.
+            // By default, the library writes each line as a separate log message.
+            stdioOptions: {
+                stdout: appendDataTo,
+                stderr: appendDataTo,
+            },
             revealOutputChannelOn: RevealOutputChannelOn.Never, // contrary to the name, this disables the message boxes
             documentSelector: [documentSelector, { ...documentSelector, language: 'lean' }],
             workspaceFolder,
@@ -1043,14 +1109,29 @@ export class LeanClient implements Disposable {
         }
     }
 
-    private async setupClient(toolchainOverride: string | undefined): Promise<LanguageClient> {
+    /** Calls `onConnectionClosed` when the connection to the server closes and the client did not ask for it. */
+    private async setupClient(
+        toolchainOverride: string | undefined,
+        onConnectionClosed: () => void,
+    ): Promise<LanguageClient> {
         const serverOptions: Executable = await this.determineServerOptions(toolchainOverride)
         const clientOptions: LanguageClientOptions = this.obtainClientOptions()
+        // The library gives no other signal for a closed connection that also comes during the start.
+        // Thus we wrap its default error handler. This handler needs the client, which needs the client options.
+        const errorHandler: ErrorHandler = {
+            error: (error, message, count) => defaultErrorHandler.error(error, message, count),
+            closed: () => {
+                onConnectionClosed()
+                return defaultErrorHandler.closed()
+            },
+        }
+        clientOptions.errorHandler = errorHandler
 
         this.outputChannel.appendLine(
             formatCommandExecutionOutput(serverOptions.options?.cwd, serverOptions.command, serverOptions.args ?? []),
         )
         const client = new LanguageClient('lean4', 'Lean 4', serverOptions, clientOptions)
+        const defaultErrorHandler = client.createDefaultErrorHandler(clientOptions.connectionOptions?.maxRestartCount)
         const leanCapabilityFeature: StaticFeature = {
             initialize(_1, _2) {},
             getState() {

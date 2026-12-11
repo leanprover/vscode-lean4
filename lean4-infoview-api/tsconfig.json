@@ -13,7 +13,7 @@
         "skipLibCheck": true,
 
         /* Module resolution */
-        "moduleResolution": "node",
+        "moduleResolution": "bundler",
         "allowSyntheticDefaultImports": true,
         "forceConsistentCasingInFileNames": true,
 
