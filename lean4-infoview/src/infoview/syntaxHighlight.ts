@@ -20,11 +20,7 @@ type HighlightKind =
     | 'lean-syntax-bracket-unexpected'
 
 /** Subset of {@link HighlightKind}s corresponding to nested brackets. */
-const BRACKET_HIGHLIGHTS: HighlightKind[] = [
-    'lean-syntax-bracket-1',
-    'lean-syntax-bracket-2',
-    'lean-syntax-bracket-3',
-]
+const BRACKET_HIGHLIGHTS: HighlightKind[] = ['lean-syntax-bracket-1', 'lean-syntax-bracket-2', 'lean-syntax-bracket-3']
 
 /** Bracket pairs from `vscode-lean4/language-configuration.json`.
  * Excludes pairs with
@@ -32,8 +28,9 @@ const BRACKET_HIGHLIGHTS: HighlightKind[] = [
  *   whose bracket character is already covered by `()` / `[]`; and
  * - identical open and close characters, e.g. string literals (`""`).
  */
-const BRACKET_PAIRS: [string, string][] = languageConfiguration.brackets
-    .filter(([open, close]) => open.length === 1 && close.length === 1 && open !== close) as [string, string][]
+const BRACKET_PAIRS: [string, string][] = languageConfiguration.brackets.filter(
+    ([open, close]) => open.length === 1 && close.length === 1 && open !== close,
+) as [string, string][]
 
 const BRACKET_OPEN_TO_CLOSE = new Map<string, string>(BRACKET_PAIRS)
 const BRACKET_CLOSERS = new Set<string>(BRACKET_PAIRS.map(([, close]) => close))
@@ -310,7 +307,12 @@ function getClipAndScrollAncestors(
     const scrollAncestors: HTMLElement[] = []
     const docEl = root.ownerDocument.documentElement
     const body = root.ownerDocument.body
-    for (let el = root.parentElement; el && el !== docEl && el !== body; el = el.parentElement) {
+    // Per CSS Overflow, `body`'s overflow propagates to the viewport when `<html>` has `overflow: visible`,
+    // in which case `window` handles scrolling and `body` does not clip independently.
+    const docStyle = win.getComputedStyle(docEl)
+    const bodyPropagatesToViewport = docStyle.overflowX === 'visible' && docStyle.overflowY === 'visible'
+    for (let el = root.parentElement; el && el !== docEl; el = el.parentElement) {
+        if (el === body && bodyPropagatesToViewport) continue
         const oy = win.getComputedStyle(el).overflowY
         if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
             clipAncestors.push(el)
@@ -359,26 +361,36 @@ function computeVisibleSlice(
         probe.setEnd(s.endNode, s.endOffset)
         return probe.getBoundingClientRect()
     }
+    const isEmptyRect = (r: DOMRect): boolean => r.width === 0 && r.height === 0
+
+    // Binary search over `[lo, hi)` while skipping tokens with empty DOMRects (0×0),
+    // whose zero coordinates would otherwise misdirect the search when `visTop > 0`.
+    const lowerBound = (start: number, pred: (r: DOMRect) => boolean): number => {
+        let lo = start
+        let hi = spans.length
+        while (lo < hi) {
+            const mid = Math.floor((lo + hi) / 2)
+            let idx = mid
+            let r = getRect(idx)
+            while (isEmptyRect(r) && idx + 1 < hi) {
+                idx++
+                r = getRect(idx)
+            }
+            if (isEmptyRect(r)) {
+                hi = mid
+            } else if (pred(r)) {
+                lo = idx + 1
+            } else {
+                hi = mid
+            }
+        }
+        return lo
+    }
 
     // First token whose bottom is at or below visTop.
-    let lo = 0
-    let hi = spans.length
-    while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2)
-        if (getRect(mid).bottom < visTop) lo = mid + 1
-        else hi = mid
-    }
-    const startIdx = lo
-
+    const startIdx = lowerBound(0, r => r.bottom < visTop)
     // First token at or after startIdx whose top is strictly below visBottom.
-    lo = startIdx
-    hi = spans.length
-    while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2)
-        if (getRect(mid).top <= visBottom) lo = mid + 1
-        else hi = mid
-    }
-    const endIdx = lo
+    const endIdx = lowerBound(startIdx, r => r.top <= visBottom)
 
     probe.collapse(true)
     return [startIdx, endIdx]
@@ -458,10 +470,32 @@ function registerVisibleHighlights(root: HTMLElement, spans: HighlightSpan[]): (
 
     let resizeObserver: ResizeObserver | undefined
     if (typeof ResizeObserver !== 'undefined') {
-        resizeObserver = new ResizeObserver(scheduleUpdate)
-        resizeObserver.observe(root)
+        // Record initial sizes so the mandatory initial ResizeObserver callback
+        // does not schedule a redundant `update()` when nothing actually resized.
+        const initialSizes = new Map<Element, [number, number]>()
+        resizeObserver = new ResizeObserver(entries => {
+            let changed = false
+            for (const entry of entries) {
+                const baseline = initialSizes.get(entry.target)
+                if (baseline) {
+                    initialSizes.delete(entry.target)
+                    const r = entry.target.getBoundingClientRect()
+                    if (Math.abs(r.width - baseline[0]) < 0.5 && Math.abs(r.height - baseline[1]) < 0.5) {
+                        continue
+                    }
+                }
+                changed = true
+            }
+            if (changed) scheduleUpdate()
+        })
+        const observe = (el: Element): void => {
+            const r = el.getBoundingClientRect()
+            initialSizes.set(el, [r.width, r.height])
+            resizeObserver!.observe(el)
+        }
+        observe(root)
         for (const el of clipAncestors) {
-            resizeObserver.observe(el)
+            observe(el)
         }
     }
 

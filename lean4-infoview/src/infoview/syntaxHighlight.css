@@ -9,13 +9,8 @@ See also https://github.com/Microsoft/vscode/issues/32813).
 Rules are only attached to `:root` / theme root elements.
 In the InfoView, these elements are `<html>` and `<body>`, respectively.
 This avoids potentially expensive CSS computations on child elements.
-Children nevertheless inherit the styles, applying to `CSS.highlight` ranges.
+Children nevertheless inherit the styles, applying to `CSS.highlights` ranges.
 */
-
-/* Markdown code blocks */
-.tooltip-code-content pre > code {
-    display: block;
-}
 
 :root::highlight(lean-syntax-keyword),
 :root::highlight(lean-syntax-type) {
