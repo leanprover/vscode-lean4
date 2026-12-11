@@ -135,20 +135,29 @@
 
 .loader {
     display: none;
+    flex: none;
     box-sizing: border-box;
     width: 14px;
     height: 14px;
-    border: 2px solid var(--lv-border);
+    /*
+     * A faint neutral gray for the track. The border color of a theme can be the same as its input background,
+     * and the progress color of a theme can be a gray.
+     */
+    border: 2px solid rgba(128, 128, 128, 0.25);
     border-top-color: var(--vscode-progressBar-background, var(--vscode-focusBorder));
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
 }
 
-.is-loading .loader {
+/*
+ * While a query runs, the spinner replaces the search icon.
+ * The selectors that hide or resize a codicon must be more specific than `.codicon[class*='codicon-']`.
+ */
+.input-container.is-loading .loader {
     display: block;
 }
 
-.is-loading .search-icon {
+.input-container.is-loading .search-icon.codicon {
     display: none;
 }
 
@@ -379,9 +388,9 @@
     overflow-wrap: anywhere;
 }
 
-.result-module .codicon {
+.result-module .codicon.codicon-file-code {
     flex: none;
-    font-size: 13px;
+    font-size: 14px;
 }
 
 /* Query chips: example queries and suggestions that start a search */
