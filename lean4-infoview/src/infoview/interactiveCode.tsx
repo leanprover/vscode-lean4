@@ -66,6 +66,10 @@ interface TypePopupContentsProps {
 const MARKDOWN_REMARK_PLUGINS = [remarkMath]
 const MARKDOWN_REHYPE_PLUGINS = [rehypeMathjax]
 const MARKDOWN_COMPONENTS: Components = {
+    pre: function MarkdownPre(props: React.JSX.IntrinsicElements['pre'] & ExtraProps): React.JSX.Element {
+        const { node: _node, className, ...rest } = props
+        return <pre {...rest} className={(className ? className + ' ' : '') + 'markdown-pre'} />
+    },
     code: function MarkdownCode(props: React.JSX.IntrinsicElements['code'] & ExtraProps): React.JSX.Element {
         const { children, className, node: _node, ...rest } = props
         const config = React.useContext(ConfigContext)
@@ -73,15 +77,19 @@ const MARKDOWN_COMPONENTS: Components = {
         const code = children ? String(children).replace(/\n$/, '') : ''
         const langMatch = /language-(\S+)/.exec(className || '')
         const lang = langMatch?.[1].toLowerCase()
-        const isLean = lang === undefined || lang === 'lean' || lang === 'lean4'
+        const isLean = lang === 'lean' || lang === 'lean4'
         useSyntaxHighlighting(ref, code, config.highlightSyntax && isLean && code.length > 0)
         if (!children) return <code {...rest} className={className} />
         return (
-            <code {...rest} ref={ref} className={(className ? className + ' ' : '') + 'font-code pre-wrap overflow-x-auto'}>
+            <code
+                {...rest}
+                ref={ref}
+                className={(className ? className + ' ' : '') + 'font-code pre-wrap overflow-x-auto'}
+            >
                 {code}
             </code>
         )
-    }
+    },
 }
 
 /**

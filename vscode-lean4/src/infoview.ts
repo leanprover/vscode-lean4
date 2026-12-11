@@ -41,12 +41,12 @@ import {
     getInfoViewHideInstanceAssumptions,
     getInfoViewHideLetValues,
     getInfoViewHideTypeAssumptions,
+    getInfoViewHighlightSyntax,
     getInfoViewMessageOrder,
     getInfoViewReverseTacticState,
     getInfoViewShowGoalNames,
     getInfoViewShowTooltipOnHover,
     getInfoViewStyle,
-    getInfoViewHighlightSyntax,
     minIfProd,
     prodOrDev,
 } from './config'

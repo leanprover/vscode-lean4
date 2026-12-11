@@ -26,7 +26,9 @@ function Main() {
     const ec = React.useContext(EditorContext)
 
     /* Set up updates to the global infoview state on editor events. */
-    const config = useEventResult(ec.events.changedInfoviewConfig) ?? defaultInfoviewConfig
+    const config =
+        useEventResult(ec.events.changedInfoviewConfig, c => ({ ...defaultInfoviewConfig, ...c })) ??
+        defaultInfoviewConfig
 
     const curUri = useEventResult(ec.events.changedCursorLocation, loc => loc?.uri)
 
