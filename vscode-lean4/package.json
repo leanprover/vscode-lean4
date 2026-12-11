@@ -746,7 +746,7 @@
                 "command": "lean4.project.updateDependency",
                 "category": "Lean 4: Project",
                 "title": "Update Dependency…",
-                "description": "Updates a dependency of the current project to the most recent version available for the branch pinned in 'lakefile.lean'."
+                "description": "Updates a dependency of the current project to the most recent version available for the branch pinned in 'lakefile.toml' or 'lakefile.lean'."
             },
             {
                 "command": "lean4.project.fetchCache",

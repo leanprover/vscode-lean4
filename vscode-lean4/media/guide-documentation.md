@@ -35,7 +35,4 @@ The [Lean Zulip](https://leanprover.zulipchat.com/) is the primary forum of disc
 ## Finding Definitions and Theorems
 A complete API reference for Lean 4 and [Mathlib](https://github.com/leanprover-community/mathlib4), Lean's math library, can be found on the [Mathlib documentation page](https://leanprover-community.github.io/mathlib4_docs/).
 
-Additionally, there are multiple search engines that help you find definitions and theorems in Lean 4 and Mathlib:
-
-- [Loogle](command:lean4.loogle.search): A pattern-based search engine that finds definitions and theorems by type signature or by the names of their identifiers.
-- [LeanExplore](https://www.leanexplore.com/) and [LeanSearch](https://leansearch.net/): Two AI-based search engine that find definitions and theorems by a description in natural language.
+To search for definitions and theorems in Lean 4 and Mathlib by type signature or by the names of their identifiers, the pattern-based search enginine [Loogle](command:lean4.loogle.search) can be used.
