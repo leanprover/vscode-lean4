@@ -68,7 +68,7 @@ export class LoogleView implements Disposable {
                 <link rel="stylesheet" id="vscode-codicon-stylesheet" href="${this.webviewUri(webviewPanel, 'dist', 'loogleview', 'static', 'codicons', 'codicon.css')}">
             </head>
             <body>
-                <div id="loogleviewRoot" style="min-width: 50em"></div>
+                <div id="loogleviewRoot"></div>
                 <script defer
                     nonce="inline"
                     src="${this.webviewUri(webviewPanel, 'dist/loogleview.js')}"

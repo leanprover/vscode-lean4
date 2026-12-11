@@ -1,78 +1,105 @@
-<label class="query-label" for="query-text-field">Loogle query (supports Unicode input)</label>
-<div class="query-container">
-    <div class="input-container">
-        <div id="query-text-field" class="single-line" contenteditable="true"></div>
-        <vscode-icon id="previous-query-button" name="arrow-left" label="Load Previous Query" action-icon></vscode-icon>
-        <vscode-icon id="next-query-button" name="arrow-right" label="Load Next Query" action-icon></vscode-icon>
-        <vscode-icon id="find-button" name="search" label="Send Loogle Query" action-icon></vscode-icon>
+<main class="loogle">
+    <header class="hero">
+        <h1 class="hero-title">Loogle</h1>
+        <p class="hero-tagline">Search the definitions and theorems of Lean and Mathlib.</p>
+    </header>
+
+    <section class="search" aria-label="Search">
+        <div id="query-container" class="input-container is-empty">
+            <span class="search-leading" aria-hidden="true">
+                <i class="search-icon codicon codicon-search"></i>
+                <span class="loader"></span>
+            </span>
+            <div class="query-wrapper">
+                <div id="query-text-field" class="single-line" contenteditable="true" role="textbox" aria-label="Loogle query" spellcheck="false"></div>
+                <span class="query-placeholder" aria-hidden="true">Real.sin, "differ", _ * (_ ^ _), |- _ &lt; _ → _</span>
+            </div>
+            <vscode-icon id="previous-query-button" name="arrow-left" label="Load Previous Query" title="Previous query" action-icon></vscode-icon>
+            <vscode-icon id="next-query-button" name="arrow-right" label="Load Next Query" title="Next query" action-icon></vscode-icon>
+            <button id="find-button" class="primary-button" type="button" title="Send Loogle query">Search</button>
+        </div>
+        <p class="search-hint">
+            <span>Supports Unicode input, for example <code>\to</code> for <code>→</code>.</span>
+            <span class="search-keys"><kbd>Enter</kbd> search <kbd>↑</kbd><kbd>↓</kbd> query history <kbd>Esc</kbd> close</span>
+        </p>
+    </section>
+
+    <p id="header" class="status" hidden></p>
+
+    <div id="error" class="callout callout-error" role="alert" hidden>
+        <i class="codicon codicon-error" aria-hidden="true"></i>
+        <div id="error-text" class="callout-text"></div>
     </div>
-    <div id="spinner" class="loader hidden"></div>
-</div>
 
-<p id="header" hidden></p>
+    <section id="result-section" hidden>
+        <h2 class="section-label">Results <span id="result-count" class="count-badge"></span></h2>
+        <ol id="results" class="result-list"></ol>
+    </section>
 
-<p id="error" hidden></p>
+    <section id="suggestion-section" hidden>
+        <h2 class="section-label">Suggestions</h2>
+        <ul id="suggestions" class="chip-list"></ul>
+    </section>
 
-<h2 id="result-header" hidden>Results</h2>
-<ol id="results" type="1"></ol>
+    <section id="usage">
+        <h2 class="section-label">How to search</h2>
+        <div class="usage-grid">
+            <article class="card">
+                <h3 class="card-title">By constant</h3>
+                <p>
+                    <button type="button" class="query-suggestion">Real.sin</button> finds all lemmas whose statement somehow mentions the sine function.
+                </p>
+            </article>
+            <article class="card">
+                <h3 class="card-title">By lemma name substring</h3>
+                <p>
+                    <button type="button" class="query-suggestion">"differ"</button> finds all lemmas that have <code>"differ"</code> somewhere in their lemma <em>name</em>.
+                </p>
+            </article>
+            <article class="card">
+                <h3 class="card-title">By subexpression</h3>
+                <p>
+                    <button type="button" class="query-suggestion">_ * (_ ^ _)</button> finds all lemmas whose statements somewhere include a product where the second argument is raised to some power.
+                </p>
+                <p>
+                    The pattern can also be non-linear, as in <button type="button" class="query-suggestion">Real.sqrt ?a * Real.sqrt ?a</button>
+                </p>
+                <p>If the pattern has parameters, they are matched in any order. Both of these will find <code>List.map</code>:</p>
+                <ul class="chip-list">
+                    <li><button type="button" class="query-suggestion">(?a -&gt; ?b) -&gt; List ?a -&gt; List ?b</button></li>
+                    <li><button type="button" class="query-suggestion">List ?a -&gt; (?a -&gt; ?b) -&gt; List ?b</button></li>
+                </ul>
+            </article>
+            <article class="card">
+                <h3 class="card-title">By main conclusion</h3>
+                <p>
+                    <button type="button" class="query-suggestion">|- tsum _ = _ * tsum _</button> finds all lemmas where the conclusion (the subexpression to the right of all <code>→</code> and <code>∀</code>) has the given shape.
+                </p>
+                <p>
+                    As before, if the pattern has parameters, they are matched against the hypotheses of the lemma in any order; for example, <button type="button" class="query-suggestion">|- _ &lt; _ → tsum _ &lt; tsum _</button> will find <code>tsum_lt_tsum</code> even though the hypothesis <code>f i &lt; g i</code> is not the last.
+                </p>
+            </article>
+            <article class="card card-wide">
+                <h3 class="card-title">Combining filters</h3>
+                <p>
+                    If you pass more than one such search filter, separated by commas, Loogle will return lemmas which match <em>all</em> of them. The search <button type="button" class="query-suggestion">Real.sin, "two", tsum, _ * _, _ ^ _, |- _ &lt; _ → _</button>
+                    would find all lemmas which mention the constants <code>Real.sin</code>
+                    and <code>tsum</code>, have <code>"two"</code> as a substring of the
+                    lemma name, include a product and a power somewhere in the type,
+                    <em>and</em> have a hypothesis of the form <code>_ &lt; _</code> (if
+                    there were any such lemmas). Metavariables (<code>?a</code>) are
+                    assigned independently in each filter.
+                </p>
+            </article>
+        </div>
+    </section>
 
-<h2 id="suggestion-header" hidden>Suggestions</h2>
-<ol id="suggestions" type="1"></ol>
-
-<h2 id="about">About</h2>
-<p>Loogle searches of Lean and Mathlib definitions and theorems.</p>
-
-<h2 id="usage">Usage</h2>
-<p>Loogle finds definitions and lemmas in various ways:</p>
-<ol type="1">
-    <li>
+    <footer class="footer">
         <p>
-            By constant:<br>
-            <a href="javascript:void(0)" class="query-suggestion">Real.sin</a> finds all lemmas whose statement somehow mentions the sinefunction.
+            The <a href="https://loogle.lean-lang.org/" class="uri">loogle.lean-lang.org</a> service is currently provided by Joachim Breitner &lt;<a href="mailto:mail@joachim-breitner.de" class="email">mail@joachim-breitner.de</a>&gt;.
+            You can find its source code at <a href="https://github.com/nomeata/loogle" class="uri">github.com/nomeata/loogle</a>.
         </p>
-    </li>
-    <li>
-        <p>
-            By lemma name substring:<br>
-            <a href="javascript:void(0)" class="query-suggestion">"differ"</a> finds all lemmas that have <code>"differ"</code> somewhere in their lemma <em>name</em>.
-        </p>
-    </li>
-    <li>
-        <p>
-            By subexpression:<br>
-            <a href="javascript:void(0)" class="query-suggestion">_ * (_ ^ _)</a> finds all lemmas whose statements somewhere include a product where the second argument is raised to some power.
-        </p>
-        <p>
-            The pattern can also be non-linear, as in <a href="javascript:void(0)" class="query-suggestion">Real.sqrt ?a * Real.sqrt ?a</a>
-        </p>
-        <p>
-            If the pattern has parameters, they are matched in any order. Both of these will find <code>List.map</code>:<br>
-            <a href="javascript:void(0)" class="query-suggestion">(?a -&gt; ?b) -&gt; List ?a -&gt; List ?b</a><br>
-            <a href="javascript:void(0)" class="query-suggestion">List ?a -&gt; (?a -&gt; ?b) -&gt; List ?b</a>
-        </p>
-    </li>
-    <li>
-        <p>
-            By main conclusion:<br>
-            <a href="javascript:void(0)" class="query-suggestion">|- tsum _ = _ * tsum _</a> finds all lemmas where the conclusion (the subexpression to the right of all <code>→</code> and <code>∀</code>) has the given shape.
-        </p>
-        <p>
-            As before, if the pattern has parameters, they are matched against the hypotheses of the lemma in any order; for example, <a href="javascript:void(0)" class="query-suggestion">|- _ &lt; _ → tsum _ &lt; tsum _</a> will find <code>tsum_lt_tsum</code> even though the hypothesis <code>f i &lt; g i</code> is not the last.
-        </p>
-    </li>
-</ol>
-<p>
-    If you pass more than one such search filter, separated by commas Loogle will return lemmas which match <em>all</em> of them. The search <a href="javascript:void(0)" class="query-suggestion">Real.sin, "two", tsum, _ * _, _ ^ _, |- _ &lt; _ → _</a>
-    would find all lemmas which mention the constants <code>Real.sin</code>
-    and <code>tsum</code>, have <code>"two"</code> as a substring of the
-    lemma name, include a product and a power somewhere in the type,
-    <em>and</em> have a hypothesis of the form <code>_ &lt; _</code> (if
-    there were any such lemmas). Metavariables (<code>?a</code>) are
-    assigned independently in each filter.
-</p>
+    </footer>
+</main>
 
-<h2 id="source-code">Source code</h2>
-<p>You can find the source code for this service at <a href="https://github.com/nomeata/loogle" class="uri">https://github.com/nomeata/loogle</a>. The <a href="https://loogle.lean-lang.org/" class="uri">https://loogle.lean-lang.org/</a> service is currently
-provided by Joachim Breitner &lt;<a href="mailto:mail@joachim-breitner.de" class="email">mail@joachim-breitner.de</a>&gt;.</p>
-
-<a id="close-tab" href="command:workbench.action.closeActiveEditor" hidden />
+<a id="close-tab" href="command:workbench.action.closeActiveEditor" hidden></a>
