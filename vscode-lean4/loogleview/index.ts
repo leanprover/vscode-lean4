@@ -157,7 +157,7 @@ class LoogleView {
 
     private setQuery(query: string) {
         this.rewriter.resetAbbreviations()
-        this.queryInput.innerHTML = query
+        this.queryInput.textContent = query
     }
 
     private async runLoogleQuery(query: string) {
