@@ -7,7 +7,7 @@ Completing the project creation process and choosing to open the new project wil
 If you want to create a new project, click on one of the following:
 - [Create a new standalone project](command:lean4.project.createStandaloneProject)  
   Standalone projects do not depend on any other Lean 4 projects. This option is suitable if you want to use Lean 4 as a general-purpose programming language or for program verification.  
-  Dependencies can be added by modifying 'lakefile.lean' in the newly created project as described [here](https://github.com/leanprover/lean4/blob/master/src/lake/README.md#adding-dependencies). You may want to add [Lean's standard library](https://github.com/leanprover/std4) to the list of dependencies.
+  Dependencies can be added by modifying 'lakefile.toml' in the newly created project as described [here](https://github.com/leanprover/lean4/blob/master/src/lake/README.md#adding-dependencies).
 - [Create a new project using Mathlib](command:lean4.project.createMathlibProject)  
   The created project will depend on [Mathlib](https://github.com/leanprover-community/mathlib4), the math library of Lean 4. This option is suitable if you want to use Lean 4 for a math formalization project.  
   To update Mathlib after creating the project, you can click the ∀-symbol in the top right and choose 'Project Actions…' > 'Update Dependency…'.
