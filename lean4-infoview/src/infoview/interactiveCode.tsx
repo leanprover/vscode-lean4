@@ -78,7 +78,7 @@ const MARKDOWN_COMPONENTS: Components = {
         const langMatch = /language-(\S+)/.exec(className || '')
         const lang = langMatch?.[1].toLowerCase()
         const isLean = lang === 'lean' || lang === 'lean4'
-        useSyntaxHighlighting(ref, code, config.highlightSyntax && isLean && code.length > 0)
+        useSyntaxHighlighting(ref, config.codeTheme, code, config.highlightSyntax && isLean && code.length > 0)
         if (!children) return <code {...rest} className={className} />
         return (
             <code
@@ -369,7 +369,7 @@ export type InteractiveCodeProps = InteractiveTextComponentProps<HighlightedSube
 export function InteractiveCode(props: InteractiveCodeProps) {
     const config = React.useContext(ConfigContext)
     const ref = React.useRef<HTMLSpanElement>(null)
-    useSyntaxHighlighting(ref, props.fmt, config.highlightSyntax)
+    useSyntaxHighlighting(ref, config.codeTheme, props.fmt, config.highlightSyntax)
     if ('text' in props.fmt && props.fmt.text === '') {
         // Avoid creating empty spans
         return <></>

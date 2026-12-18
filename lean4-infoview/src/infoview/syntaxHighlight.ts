@@ -1,26 +1,48 @@
-import { createHighlighterCoreSync, HighlighterCore, LanguageRegistration, ThemeRegistrationRaw } from '@shikijs/core'
+import type { ColorTheme, ColorThemeKind } from '@leanprover/infoview-api'
+import {
+    createHighlighterCoreSync,
+    HighlighterCore,
+    LanguageRegistration,
+    ThemeRegistrationAny,
+    ThemeRegistrationRaw,
+} from '@shikijs/core'
 import { createJavaScriptRegexEngine } from '@shikijs/engine-javascript'
+import { FontStyle } from '@shikijs/vscode-textmate'
 import * as React from 'react'
 import languageConfiguration from '../../../vscode-lean4/language-configuration.json'
 import lean4Grammar from '../../../vscode-lean4/syntaxes/lean4.json'
+import darkTheme from './themes/dark'
+import highContrastTheme from './themes/high-contrast'
+import highContrastLightTheme from './themes/high-contrast-light'
+import lightTheme from './themes/light'
 
-/* SETUP HIGHLIGHTER */
+/* CONSTANTS */
 
-type HighlightKind =
-    | 'lean-syntax-keyword'
-    | 'lean-syntax-type'
-    | 'lean-syntax-entity'
-    | 'lean-syntax-constant'
-    | 'lean-syntax-string'
-    | 'lean-syntax-comment'
-    | 'lean-syntax-invalid'
+function supportsRequiredApi(): boolean {
+    return (
+        typeof CSS !== 'undefined' &&
+        'highlights' in CSS &&
+        typeof Highlight !== 'undefined' &&
+        typeof StaticRange !== 'undefined' &&
+        typeof CSSStyleSheet === 'function' &&
+        typeof CSSStyleSheet.prototype.replaceSync === 'function' &&
+        typeof document !== 'undefined' &&
+        'adoptedStyleSheets' in document
+    )
+}
+
+type BracketHighlightKind =
     | 'lean-syntax-bracket-1'
     | 'lean-syntax-bracket-2'
     | 'lean-syntax-bracket-3'
     | 'lean-syntax-bracket-unexpected'
 
-/** Subset of {@link HighlightKind}s corresponding to nested brackets. */
-const BRACKET_HIGHLIGHTS: HighlightKind[] = ['lean-syntax-bracket-1', 'lean-syntax-bracket-2', 'lean-syntax-bracket-3']
+/** Subset of {@link BracketHighlightKind}s corresponding to nested brackets. */
+const BRACKET_HIGHLIGHTS: BracketHighlightKind[] = [
+    'lean-syntax-bracket-1',
+    'lean-syntax-bracket-2',
+    'lean-syntax-bracket-3',
+]
 
 /** Bracket pairs from `vscode-lean4/language-configuration.json`.
  * Excludes pairs with
@@ -35,36 +57,19 @@ const BRACKET_PAIRS: [string, string][] = languageConfiguration.brackets.filter(
 const BRACKET_OPEN_TO_CLOSE = new Map<string, string>(BRACKET_PAIRS)
 const BRACKET_CLOSERS = new Set<string>(BRACKET_PAIRS.map(([, close]) => close))
 
-/** Maps TextMate scopes emitted by the Lean 4 grammar to CSS Custom Highlight names.
- * Shiki accepts arbitrary non-hex `foreground` strings in theme rules,
- * and `codeToTokensBase` returns the highlight name directly in `tok.color`. */
-const HIGHLIGHT_RULES: {
-    name: HighlightKind
-    scopes: string[]
-}[] = [
-    { name: 'lean-syntax-keyword', scopes: ['keyword', 'storage.modifier'] },
-    { name: 'lean-syntax-type', scopes: ['storage.type'] },
-    { name: 'lean-syntax-entity', scopes: ['entity.name'] },
-    {
-        name: 'lean-syntax-constant',
-        scopes: ['constant.numeric', 'constant.language', 'constant.character.escape'],
-    },
-    { name: 'lean-syntax-string', scopes: ['string'] },
-    { name: 'lean-syntax-comment', scopes: ['comment'] },
-    { name: 'lean-syntax-invalid', scopes: ['invalid.illegal'] },
-]
+/** `StandardTokenType.Other` from `@shikijs/vscode-textmate` (not exported). */
+const STANDARD_TOKEN_TYPE_OTHER = 0
 
-const HIGHLIGHT_NAMES = new Set<string>(HIGHLIGHT_RULES.map(r => r.name))
+function hasFontStyleFlag(fontStyle: number | undefined, flag: FontStyle): boolean {
+    // eslint-disable-next-line no-bitwise
+    return fontStyle !== undefined && (fontStyle & flag) !== 0
+}
 
-const SCOPE_THEME_NAME = 'lean-syntax-scopes'
-
-const SCOPE_THEME: ThemeRegistrationRaw = {
-    name: SCOPE_THEME_NAME,
-    type: 'light',
-    settings: HIGHLIGHT_RULES.map(r => ({
-        scope: r.scopes,
-        settings: { foreground: r.name },
-    })),
+const BUILTIN_THEMES: Record<ColorThemeKind, ThemeRegistrationRaw> = {
+    light: lightTheme,
+    dark: darkTheme,
+    'high-contrast': highContrastTheme,
+    'high-contrast-light': highContrastLightTheme,
 }
 
 /** Empty stub for `source.lean4.markdown`, included by `source.lean4`'s comment rules.
@@ -83,19 +88,141 @@ const LEAN4_LANG = {
     name: 'lean',
 } as LanguageRegistration
 
-let highlighterSingleton: HighlighterCore | undefined
+/* CSS CUSTOM HIGHLIGHTS */
 
-/** Retrieve the module-level highlighter object.
- * It is constructed lazily on first call. */
-function getHighlighter(): HighlighterCore {
-    if (!highlighterSingleton) {
-        highlighterSingleton = createHighlighterCoreSync({
+function addHighlightRange(name: string, range: AbstractRange): void {
+    let highlight = CSS.highlights.get(name)
+    if (!highlight) {
+        highlight = new Highlight()
+        CSS.highlights.set(name, highlight)
+    }
+    highlight.add(range)
+}
+
+function deleteHighlightRange(name: string, range: AbstractRange): void {
+    const highlight = CSS.highlights.get(name)
+    if (!highlight) return
+    highlight.delete(range)
+    if (highlight.size === 0) {
+        CSS.highlights.delete(name)
+    }
+}
+
+const TOKEN_HIGHLIGHT_PREFIX = 'lean-syntax-t-'
+
+function hasActiveTokenHighlights(): boolean {
+    for (const key of CSS.highlights.keys()) {
+        if (key.startsWith(TOKEN_HIGHLIGHT_PREFIX)) return true
+    }
+    return false
+}
+
+/* HIGHLIGHTER AND CSS STATE */
+
+interface LoadedTheme {
+    input: ThemeRegistrationAny
+    name: string
+    defaultFg: string
+}
+
+class HighlightingState {
+    readonly highlighter: HighlighterCore
+
+    /** Used to style CSS Custom Higlights with the loaded theme. */
+    private readonly cssSheet: CSSStyleSheet
+    /** Maps each style string (e.g. `color:#ff7b72;`) to its unique CSS Custom Highlight name. */
+    private readonly cssRules = new Map<string, string>()
+
+    private loadedTheme: LoadedTheme | undefined
+    private nextThemeSlot = 0
+
+    constructor() {
+        this.highlighter = createHighlighterCoreSync({
             langs: [LEAN4_LANG, LEAN4_MARKDOWN_LANG_STUB],
-            themes: [SCOPE_THEME],
+            themes: [],
             engine: createJavaScriptRegexEngine({ forgiving: true }),
         })
+        this.cssSheet = new CSSStyleSheet()
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, this.cssSheet]
     }
-    return highlighterSingleton
+
+    /** Ensure `theme` is loaded into the highlighter and its stylesheet is active.
+     * Return the theme name it was loaded under. */
+    ensureThemeLoaded(theme: ColorTheme): string {
+        if (!document.adoptedStyleSheets.includes(this.cssSheet)) {
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, this.cssSheet]
+        }
+        const inputTheme = typeof theme === 'string' ? BUILTIN_THEMES[theme] : theme
+        if (!this.loadedTheme || inputTheme !== this.loadedTheme.input) {
+            // Alternate between two internal names so that Shiki's TextMate registry
+            // always sees a theme-name change
+            // (reloading under the active name is a no-op in `@shikijs/primitive`).
+            const nextSlot = 1 - this.nextThemeSlot
+            const slotName = `__custom_${nextSlot}`
+            const rules = inputTheme.settings ?? inputTheme.tokenColors ?? []
+            const raw: ThemeRegistrationRaw = {
+                ...inputTheme,
+                name: slotName,
+                // Clone `settings` because Shiki's `normalizeTheme` mutates it in-place.
+                settings: [...rules],
+            }
+            this.highlighter.loadThemeSync(raw)
+            const resolved = this.highlighter.getTheme(slotName)
+            this.loadedTheme = { input: inputTheme, name: slotName, defaultFg: resolved.fg.toLowerCase() }
+            this.nextThemeSlot = nextSlot
+
+            // When switching themes globally, React runs all effect cleanups before new setups,
+            // so `CSS.highlights` holds no token highlights and stale rules can be cleared cleanly.
+            if (!hasActiveTokenHighlights()) {
+                this.cssRules.clear()
+                this.cssSheet.replaceSync('')
+            }
+        }
+        return this.loadedTheme.name
+    }
+
+    /** Return a CSS Custom Highlight name styled with `color` and supported `fontStyle` flags
+     * (inserting a `:root::highlight(...)` rule into {@link cssSheet} if needed),
+     * or `undefined` if the token matches the theme's default foreground style. */
+    resolveCssHighlight(
+        color: string | undefined,
+        fontStyle: FontStyle | undefined,
+    ): string | undefined {
+        const defaultFg = this.loadedTheme?.defaultFg
+        const hasCustomColor = color !== undefined && color.toLowerCase() !== defaultFg
+
+        // (`Italic` and `Bold` are not supported by the CSS Custom Highlight API.)
+        const underline = hasFontStyleFlag(fontStyle, FontStyle.Underline)
+        const strikethrough = hasFontStyleFlag(fontStyle, FontStyle.Strikethrough)
+        if (!hasCustomColor && !underline && !strikethrough) return undefined
+
+        let cssBody = ''
+        if (hasCustomColor) cssBody += `color:${color};`
+        if (underline && strikethrough) cssBody += 'text-decoration:underline line-through;'
+        else if (underline) cssBody += 'text-decoration:underline;'
+        else if (strikethrough) cssBody += 'text-decoration:line-through;'
+
+        let name = this.cssRules.get(cssBody)
+        if (!name) {
+            const nextName = `${TOKEN_HIGHLIGHT_PREFIX}${this.cssRules.size}`
+            // Attach to `:root` to avoid expensive CSS highlight matching on descendant elements.
+            this.cssSheet.insertRule(`:root::highlight(${nextName}){${cssBody}}`, this.cssSheet.cssRules.length)
+            this.cssRules.set(cssBody, nextName)
+            name = nextName
+        }
+        return name
+    }
+}
+
+let highlighterState: HighlightingState | undefined
+
+/** Retrieve the module-level highlighter state.
+ * It is constructed lazily on first call. */
+function getHighlighterState(): HighlightingState {
+    if (!highlighterState) {
+        highlighterState = new HighlightingState()
+    }
+    return highlighterState
 }
 
 /* TOKENIZE AND COMPUTE HIGHLIGHTS */
@@ -103,71 +230,105 @@ function getHighlighter(): HighlighterCore {
 interface SyntaxToken {
     start: number
     end: number
-    highlight: HighlightKind
+    highlight: string
 }
 
 /** Tokenize a Lean 4 code string into sorted, non-overlapping highlight spans. */
-function tokenizeLean(code: string): SyntaxToken[] {
+function tokenizeLean(code: string, theme: ColorTheme): SyntaxToken[] {
     if (code.length === 0) return []
-    const lines = getHighlighter().codeToTokensBase(code, {
+    const state = getHighlighterState()
+    const themeName = state.ensureThemeLoaded(theme)
+    const lines = state.highlighter.codeToTokensBase(code, {
         lang: 'lean',
-        theme: SCOPE_THEME_NAME,
+        theme: themeName,
+        includeExplanation: 'tokenType',
     })
     const tokens: SyntaxToken[] = []
     const bracketStack: { expectedClose: string; tokenIndex: number }[] = []
 
+    const pushBracket = (offset: number, ch: string): boolean => {
+        const closer = BRACKET_OPEN_TO_CLOSE.get(ch)
+        if (closer !== undefined) {
+            // Choose one of three alternating bracket colors.
+            const levelHighlight = BRACKET_HIGHLIGHTS[bracketStack.length % BRACKET_HIGHLIGHTS.length]
+            bracketStack.push({ expectedClose: closer, tokenIndex: tokens.length })
+            tokens.push({
+                start: offset,
+                end: offset + 1,
+                highlight: levelHighlight,
+            })
+            return true
+        }
+        if (BRACKET_CLOSERS.has(ch)) {
+            let matchIdx = -1
+            for (let j = bracketStack.length - 1; j >= 0; j--) {
+                if (bracketStack[j].expectedClose === ch) {
+                    matchIdx = j
+                    break
+                }
+            }
+            if (matchIdx === -1) {
+                tokens.push({
+                    start: offset,
+                    end: offset + 1,
+                    highlight: 'lean-syntax-bracket-unexpected',
+                })
+            } else {
+                for (let j = matchIdx + 1; j < bracketStack.length; j++) {
+                    tokens[bracketStack[j].tokenIndex].highlight = 'lean-syntax-bracket-unexpected'
+                }
+                bracketStack.length = matchIdx
+                tokens.push({
+                    start: offset,
+                    end: offset + 1,
+                    highlight: BRACKET_HIGHLIGHTS[matchIdx % BRACKET_HIGHLIGHTS.length],
+                })
+            }
+            return true
+        }
+        return false
+    }
+
     for (const line of lines) {
         for (const tok of line) {
             if (tok.content.length === 0) continue
-            if (tok.color && HIGHLIGHT_NAMES.has(tok.color)) {
-                tokens.push({
-                    start: tok.offset,
-                    end: tok.offset + tok.content.length,
-                    highlight: tok.color as HighlightKind,
-                })
+            const tokHighlight = state.resolveCssHighlight(tok.color, tok.fontStyle)
+
+            // Do not scan for brackets inside comments, strings (including interpolated strings),
+            // or regexes (`tok.type !== StandardTokenType.Other`).
+            if (tok.type !== undefined && tok.type !== STANDARD_TOKEN_TYPE_OTHER) {
+                if (tokHighlight) {
+                    tokens.push({
+                        start: tok.offset,
+                        end: tok.offset + tok.content.length,
+                        highlight: tokHighlight,
+                    })
+                }
                 continue
             }
 
-            // Scan unhighlighted code (outside strings, comments, keywords, and entities)
-            // for matching bracket pairs using a nesting stack.
+            // Scan non-string/non-comment code for matching bracket pairs.
+            let segStart = 0
             for (let i = 0; i < tok.content.length; i++) {
                 const ch = tok.content[i]
-                const closer = BRACKET_OPEN_TO_CLOSE.get(ch)
-                if (closer !== undefined) {
-                    // Choose one of three alternating bracket colors.
-                    const levelHighlight = BRACKET_HIGHLIGHTS[bracketStack.length % BRACKET_HIGHLIGHTS.length]
-                    bracketStack.push({ expectedClose: closer, tokenIndex: tokens.length })
-                    tokens.push({
-                        start: tok.offset + i,
-                        end: tok.offset + i + 1,
-                        highlight: levelHighlight,
-                    })
-                } else if (BRACKET_CLOSERS.has(ch)) {
-                    let matchIdx = -1
-                    for (let j = bracketStack.length - 1; j >= 0; j--) {
-                        if (bracketStack[j].expectedClose === ch) {
-                            matchIdx = j
-                            break
-                        }
-                    }
-                    if (matchIdx === -1) {
+                if (BRACKET_OPEN_TO_CLOSE.has(ch) || BRACKET_CLOSERS.has(ch)) {
+                    if (tokHighlight && i > segStart) {
                         tokens.push({
-                            start: tok.offset + i,
-                            end: tok.offset + i + 1,
-                            highlight: 'lean-syntax-bracket-unexpected',
-                        })
-                    } else {
-                        for (let j = matchIdx + 1; j < bracketStack.length; j++) {
-                            tokens[bracketStack[j].tokenIndex].highlight = 'lean-syntax-bracket-unexpected'
-                        }
-                        bracketStack.length = matchIdx
-                        tokens.push({
-                            start: tok.offset + i,
-                            end: tok.offset + i + 1,
-                            highlight: BRACKET_HIGHLIGHTS[matchIdx % BRACKET_HIGHLIGHTS.length],
+                            start: tok.offset + segStart,
+                            end: tok.offset + i,
+                            highlight: tokHighlight,
                         })
                     }
+                    pushBracket(tok.offset + i, ch)
+                    segStart = i + 1
                 }
+            }
+            if (tokHighlight && segStart < tok.content.length) {
+                tokens.push({
+                    start: tok.offset + segStart,
+                    end: tok.offset + tok.content.length,
+                    highlight: tokHighlight,
+                })
             }
         }
     }
@@ -180,7 +341,7 @@ function tokenizeLean(code: string): SyntaxToken[] {
 }
 
 interface HighlightSpan {
-    highlight: HighlightKind
+    highlight: string
     startNode: Text
     startOffset: number
     endNode: Text
@@ -190,7 +351,7 @@ interface HighlightSpan {
 /** Walk {@link Text} descendants of {@link root} in the DOM,
  * tokenize their concatenated text as Lean 4,
  * and map each highlighted token to its {@link HighlightSpan}. */
-function buildHighlightSpans(root: Node): HighlightSpan[] {
+function buildHighlightSpans(root: Node, theme: ColorTheme): HighlightSpan[] {
     const doc = root.ownerDocument
     if (!doc) return []
 
@@ -213,7 +374,7 @@ function buildHighlightSpans(root: Node): HighlightSpan[] {
     if (textNodes.length === 0) return []
 
     const fullText = textNodes.map(t => t.node.data).join('')
-    const tokens = tokenizeLean(fullText)
+    const tokens = tokenizeLean(fullText, theme)
     const spans: HighlightSpan[] = []
 
     let nodeIdx = 0
@@ -260,35 +421,8 @@ function staticRangeOfHighlightSpan(span: HighlightSpan): StaticRange {
  * The larger this is, the further users can scroll before unhighlighted text flashes. */
 const VIEWPORT_OVERSCAN_PX = 200
 
-function supportsRequiredApi(): boolean {
-    return (
-        typeof CSS !== 'undefined' &&
-        'highlights' in CSS &&
-        typeof Highlight !== 'undefined' &&
-        typeof StaticRange !== 'undefined'
-    )
-}
-
-function addHighlightRange(name: HighlightKind, range: AbstractRange): void {
-    let highlight = CSS.highlights.get(name)
-    if (!highlight) {
-        highlight = new Highlight()
-        CSS.highlights.set(name, highlight)
-    }
-    highlight.add(range)
-}
-
-function deleteHighlightRange(name: HighlightKind, range: AbstractRange): void {
-    const highlight = CSS.highlights.get(name)
-    if (!highlight) return
-    highlight.delete(range)
-    if (highlight.size === 0) {
-        CSS.highlights.delete(name)
-    }
-}
-
 function registerHighlights(spans: HighlightSpan[]): () => void {
-    const ranges: [HighlightKind, StaticRange][] = spans.map(s => [s.highlight, staticRangeOfHighlightSpan(s)])
+    const ranges: [string, StaticRange][] = spans.map(s => [s.highlight, staticRangeOfHighlightSpan(s)])
     for (const [name, range] of ranges) {
         addHighlightRange(name, range)
     }
@@ -520,24 +654,29 @@ const VIEWPORT_TOKENS_THRESHOLD = 200
 /** Highlights Lean 4 syntax in all DOM text descendants of `ref`
  * using the TextMate grammar in `vscode-lean4`.
  *
- * Highlighting is recomputed whenever the reference identity of `dep` changes.
+ * Highlighting is recomputed whenever the reference identity of `dep` or `theme` changes.
  *
- * Uses `CSS.highlights` to style the text—the DOM is not modified.
+ * Uses `CSS.highlights` and `CSSStyleSheet`s to style the text—the DOM is not modified.
  * Does nothing if `enabled` is `false`,
- * or if `CSS.highlights` is not supported by the browser.
+ * or if the required APIs are not supported by the browser.
  *
  * For large code blocks (over 200 tokens),
  * only visible ranges (overlapping the viewport) are registered in `CSS.highlights`. */
-export function useSyntaxHighlighting(ref: React.RefObject<HTMLElement | null>, dep: unknown, enabled = true): void {
+export function useSyntaxHighlighting(
+    ref: React.RefObject<HTMLElement | null>,
+    theme: ColorTheme,
+    dep: unknown,
+    enabled = true,
+): void {
     React.useLayoutEffect(() => {
         if (!enabled || !supportsRequiredApi()) return
         const root = ref.current
         if (!root) return
-        const spans = buildHighlightSpans(root)
+        const spans = buildHighlightSpans(root, theme)
         if (spans.length === 0) return
         if (spans.length <= VIEWPORT_TOKENS_THRESHOLD) {
             return registerHighlights(spans)
         }
         return registerVisibleHighlights(root, spans)
-    }, [ref, dep, enabled])
+    }, [ref, dep, enabled, theme])
 }
