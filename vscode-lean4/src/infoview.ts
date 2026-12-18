@@ -1,4 +1,6 @@
 import {
+    ColorTheme,
+    ColorThemeKind,
     InfoviewApi,
     InfoviewConfig,
     LeanFileProgressParams,
@@ -18,17 +20,20 @@ import {
     env,
     ExtensionContext,
     ExtensionMode,
+    extensions,
     Position,
     Range,
     Selection,
     TextEditor,
     TextEditorRevealType,
     Uri,
+    ColorThemeKind as VscodeColorThemeKind,
     WebviewPanel,
     window,
     workspace,
 } from 'vscode'
 import * as ls from 'vscode-languageserver-protocol'
+import { getUserTheme } from 'vscode-shiki-bridge'
 import {
     getEditorLineHeight,
     getInfoViewAllErrorsOnLine,
@@ -105,6 +110,8 @@ export class InfoProvider implements Disposable {
 
     private stylesheet: string = ''
     private autoOpened: boolean = false
+    private cachedCodeTheme?: { key: string; theme: ColorTheme }
+    private sendConfigSeq: number = 0
 
     // Subscriptions are counted and only disposed of when count becomes 0.
     private serverNotifSubscriptions: Map<string, [number, Disposable[]]> = new Map()
@@ -461,6 +468,14 @@ export class InfoProvider implements Disposable {
                 // regression; changing the style needs a reload. :/
                 this.updateStylesheet()
                 await this.sendConfig()
+            }),
+            window.onDidChangeActiveColorTheme(() => {
+                this.cachedCodeTheme = undefined
+                void this.sendConfig()
+            }),
+            extensions.onDidChange(() => {
+                this.cachedCodeTheme = undefined
+                void this.sendConfig()
             }),
             lean.onDidChangeLeanDocument(() => this.sendPosition()),
             lean.registerLeanEditorCommand('lean4.displayGoal', leanEditor => this.openPreview(leanEditor)),
@@ -846,7 +861,53 @@ export class InfoProvider implements Disposable {
         }
     }
 
+    private async getCodeTheme(): Promise<ColorTheme> {
+        const themeName = workspace.getConfiguration('workbench').get<string>('colorTheme')
+        const themeKind = window.activeColorTheme.kind
+        const cacheKey = `${themeName ?? ''}:${themeKind}`
+        if (this.cachedCodeTheme?.key === cacheKey) {
+            return this.cachedCodeTheme.theme
+        }
+
+        const builtinTheme: ColorThemeKind = (() => {
+            switch (themeKind) {
+                case VscodeColorThemeKind.Light:
+                    return 'light'
+                case VscodeColorThemeKind.Dark:
+                    return 'dark'
+                case VscodeColorThemeKind.HighContrast:
+                    return 'high-contrast'
+                case VscodeColorThemeKind.HighContrastLight:
+                    return 'high-contrast-light'
+            }
+        })()
+        let resolved: ColorTheme
+        try {
+            const [, [theme]] = await getUserTheme()
+            const rules = theme.settings ?? theme.tokenColors
+            if (Array.isArray(rules)) {
+                resolved = {
+                    name: theme.name,
+                    displayName: theme.displayName,
+                    type: theme.type,
+                    settings: rules,
+                    fg: theme.fg ?? theme.colors?.['editor.foreground'],
+                    bg: theme.bg ?? theme.colors?.['editor.background'],
+                }
+            } else {
+                resolved = builtinTheme
+            }
+        } catch {
+            resolved = builtinTheme
+        }
+        this.cachedCodeTheme = { key: cacheKey, theme: resolved }
+        return resolved
+    }
+
     private async sendConfig() {
+        const seq = ++this.sendConfigSeq
+        const codeTheme = await this.getCodeTheme()
+        if (seq !== this.sendConfigSeq) return
         await this.webviewPanel?.api.changedInfoviewConfig({
             allErrorsOnLine: getInfoViewAllErrorsOnLine(),
             autoOpenShowsGoal: getInfoViewAutoOpenShowsGoal(),
@@ -862,6 +923,7 @@ export class InfoProvider implements Disposable {
             showTooltipOnHover: getInfoViewShowTooltipOnHover(),
             messageOrder: getInfoViewMessageOrder(),
             highlightSyntax: getInfoViewHighlightSyntax(),
+            codeTheme,
         })
     }
 
