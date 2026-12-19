@@ -31,18 +31,76 @@ function supportsRequiredApi(): boolean {
     )
 }
 
-type BracketHighlightKind =
-    | 'lean-syntax-bracket-1'
-    | 'lean-syntax-bracket-2'
-    | 'lean-syntax-bracket-3'
-    | 'lean-syntax-bracket-unexpected'
+type BracketKind = 'bracket-1' | 'bracket-2' | 'bracket-3' | 'bracket-unexpected'
 
-/** Subset of {@link BracketHighlightKind}s corresponding to nested brackets. */
-const BRACKET_HIGHLIGHTS: BracketHighlightKind[] = [
-    'lean-syntax-bracket-1',
-    'lean-syntax-bracket-2',
-    'lean-syntax-bracket-3',
-]
+/** Subset of {@link BracketKind}s corresponding to expected brackets. */
+const VALID_BRACKET_KINDS: BracketKind[] = ['bracket-1', 'bracket-2', 'bracket-3']
+
+const BRACKET_CSS_SPECS: Record<BracketKind, { themeColorKey: string; cssVar: string }> = {
+    'bracket-1': {
+        themeColorKey: 'editorBracketHighlight.foreground1',
+        cssVar: '--vscode-editorBracketHighlight-foreground1',
+    },
+    'bracket-2': {
+        themeColorKey: 'editorBracketHighlight.foreground2',
+        cssVar: '--vscode-editorBracketHighlight-foreground2',
+    },
+    'bracket-3': {
+        themeColorKey: 'editorBracketHighlight.foreground3',
+        cssVar: '--vscode-editorBracketHighlight-foreground3',
+    },
+    'bracket-unexpected': {
+        themeColorKey: 'editorBracketHighlight.unexpectedBracket.foreground',
+        cssVar: '--vscode-editorBracketHighlight-unexpectedBracket-foreground',
+    },
+}
+
+/** Default VS Code `editorBracketHighlight.*` colors for each bundled theme variant. */
+const BUILTIN_BRACKET_COLORS: Record<ColorThemeKind, Record<BracketKind, string>> = {
+    light: {
+        'bracket-1': '#0431fa',
+        'bracket-2': '#319331',
+        'bracket-3': '#7b3814',
+        'bracket-unexpected': 'rgba(255, 18, 18, 0.8)',
+    },
+    dark: {
+        'bracket-1': '#ffd700',
+        'bracket-2': '#da70d6',
+        'bracket-3': '#179fff',
+        'bracket-unexpected': 'rgba(255, 18, 18, 0.8)',
+    },
+    'high-contrast': {
+        'bracket-1': '#ffd700',
+        'bracket-2': '#da70d6',
+        'bracket-3': '#87cefa',
+        'bracket-unexpected': '#ff3232',
+    },
+    'high-contrast-light': {
+        'bracket-1': '#0431fa',
+        'bracket-2': '#319331',
+        'bracket-3': '#7b3814',
+        'bracket-unexpected': '#b5200d',
+    },
+}
+
+/** Compute CSS color values for bracket pairs for `theme`.
+ * Uses VS Code's `--vscode-editorBracketHighlight-*` CSS variables when set,
+ * otherwise falling back to `theme.colors` (for custom themes) or VS Code's bundled theme defaults. */
+function resolveBracketColors(theme: ColorTheme, resolvedType: 'light' | 'dark'): Record<BracketKind, string> {
+    const defaults = typeof theme === 'string' ? BUILTIN_BRACKET_COLORS[theme] : BUILTIN_BRACKET_COLORS[resolvedType]
+    const themeColors = typeof theme === 'string' ? undefined : theme.colors
+    const colorOf = (kind: BracketKind): string => {
+        const { themeColorKey, cssVar } = BRACKET_CSS_SPECS[kind]
+        const fallback = themeColors?.[themeColorKey] || defaults[kind]
+        return `var(${cssVar}, ${fallback})`
+    }
+    return {
+        'bracket-1': colorOf('bracket-1'),
+        'bracket-2': colorOf('bracket-2'),
+        'bracket-3': colorOf('bracket-3'),
+        'bracket-unexpected': colorOf('bracket-unexpected'),
+    }
+}
 
 /** Bracket pairs from `vscode-lean4/language-configuration.json`.
  * Excludes pairs with
@@ -123,12 +181,13 @@ interface LoadedTheme {
     input: ThemeRegistrationAny
     name: string
     defaultFg: string
+    bracketColors: Record<BracketKind, string>
 }
 
 class HighlightingState {
     readonly highlighter: HighlighterCore
 
-    /** Used to style CSS Custom Higlights with the loaded theme. */
+    /** Used to style CSS Custom Highlights with the loaded theme. */
     private readonly cssSheet: CSSStyleSheet
     /** Maps each style string (e.g. `color:#ff7b72;`) to its unique CSS Custom Highlight name. */
     private readonly cssRules = new Map<string, string>()
@@ -147,8 +206,8 @@ class HighlightingState {
     }
 
     /** Ensure `theme` is loaded into the highlighter and its stylesheet is active.
-     * Return the theme name it was loaded under. */
-    ensureThemeLoaded(theme: ColorTheme): string {
+     * Return the loaded theme metadata. */
+    ensureThemeLoaded(theme: ColorTheme): LoadedTheme {
         if (!document.adoptedStyleSheets.includes(this.cssSheet)) {
             document.adoptedStyleSheets = [...document.adoptedStyleSheets, this.cssSheet]
         }
@@ -168,7 +227,12 @@ class HighlightingState {
             }
             this.highlighter.loadThemeSync(raw)
             const resolved = this.highlighter.getTheme(slotName)
-            this.loadedTheme = { input: inputTheme, name: slotName, defaultFg: resolved.fg.toLowerCase() }
+            this.loadedTheme = {
+                input: inputTheme,
+                name: slotName,
+                defaultFg: resolved.fg.toLowerCase(),
+                bracketColors: resolveBracketColors(theme, resolved.type),
+            }
             this.nextThemeSlot = nextSlot
 
             // When switching themes globally, React runs all effect cleanups before new setups,
@@ -178,16 +242,13 @@ class HighlightingState {
                 this.cssSheet.replaceSync('')
             }
         }
-        return this.loadedTheme.name
+        return this.loadedTheme
     }
 
     /** Return a CSS Custom Highlight name styled with `color` and supported `fontStyle` flags
      * (inserting a `:root::highlight(...)` rule into {@link cssSheet} if needed),
      * or `undefined` if the token matches the theme's default foreground style. */
-    resolveCssHighlight(
-        color: string | undefined,
-        fontStyle: FontStyle | undefined,
-    ): string | undefined {
+    resolveCssHighlight(color: string | undefined, fontStyle: FontStyle | undefined): string | undefined {
         const defaultFg = this.loadedTheme?.defaultFg
         const hasCustomColor = color !== undefined && color.toLowerCase() !== defaultFg
 
@@ -205,7 +266,9 @@ class HighlightingState {
         let name = this.cssRules.get(cssBody)
         if (!name) {
             const nextName = `${TOKEN_HIGHLIGHT_PREFIX}${this.cssRules.size}`
-            // Attach to `:root` to avoid expensive CSS highlight matching on descendant elements.
+            // Rules are only attached to `:root` (`<html>`).
+            // This avoids potentially expensive CSS computations on child elements.
+            // Children nevertheless inherit the styles, applying to `CSS.highlights` ranges.
             this.cssSheet.insertRule(`:root::highlight(${nextName}){${cssBody}}`, this.cssSheet.cssRules.length)
             this.cssRules.set(cssBody, nextName)
             name = nextName
@@ -237,25 +300,31 @@ interface SyntaxToken {
 function tokenizeLean(code: string, theme: ColorTheme): SyntaxToken[] {
     if (code.length === 0) return []
     const state = getHighlighterState()
-    const themeName = state.ensureThemeLoaded(theme)
+    const loadedTheme = state.ensureThemeLoaded(theme)
     const lines = state.highlighter.codeToTokensBase(code, {
         lang: 'lean',
-        theme: themeName,
+        theme: loadedTheme.name,
         includeExplanation: 'tokenType',
     })
     const tokens: SyntaxToken[] = []
     const bracketStack: { expectedClose: string; tokenIndex: number }[] = []
 
+    const bracketHighlight = (kind: BracketKind): string => {
+        const name = state.resolveCssHighlight(loadedTheme.bracketColors[kind], undefined)
+        if (!name) throw new Error(`Failed to resolve bracket highlight for ${kind}`)
+        return name
+    }
+
     const pushBracket = (offset: number, ch: string): boolean => {
         const closer = BRACKET_OPEN_TO_CLOSE.get(ch)
         if (closer !== undefined) {
             // Choose one of three alternating bracket colors.
-            const levelHighlight = BRACKET_HIGHLIGHTS[bracketStack.length % BRACKET_HIGHLIGHTS.length]
+            const kind = VALID_BRACKET_KINDS[bracketStack.length % VALID_BRACKET_KINDS.length]
             bracketStack.push({ expectedClose: closer, tokenIndex: tokens.length })
             tokens.push({
                 start: offset,
                 end: offset + 1,
-                highlight: levelHighlight,
+                highlight: bracketHighlight(kind),
             })
             return true
         }
@@ -271,17 +340,17 @@ function tokenizeLean(code: string, theme: ColorTheme): SyntaxToken[] {
                 tokens.push({
                     start: offset,
                     end: offset + 1,
-                    highlight: 'lean-syntax-bracket-unexpected',
+                    highlight: bracketHighlight('bracket-unexpected'),
                 })
             } else {
                 for (let j = matchIdx + 1; j < bracketStack.length; j++) {
-                    tokens[bracketStack[j].tokenIndex].highlight = 'lean-syntax-bracket-unexpected'
+                    tokens[bracketStack[j].tokenIndex].highlight = bracketHighlight('bracket-unexpected')
                 }
                 bracketStack.length = matchIdx
                 tokens.push({
                     start: offset,
                     end: offset + 1,
-                    highlight: BRACKET_HIGHLIGHTS[matchIdx % BRACKET_HIGHLIGHTS.length],
+                    highlight: bracketHighlight(VALID_BRACKET_KINDS[matchIdx % VALID_BRACKET_KINDS.length]),
                 })
             }
             return true
@@ -334,7 +403,7 @@ function tokenizeLean(code: string, theme: ColorTheme): SyntaxToken[] {
     }
 
     for (const unclosed of bracketStack) {
-        tokens[unclosed.tokenIndex].highlight = 'lean-syntax-bracket-unexpected'
+        tokens[unclosed.tokenIndex].highlight = bracketHighlight('bracket-unexpected')
     }
 
     return tokens

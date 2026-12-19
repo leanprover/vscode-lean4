@@ -7,7 +7,6 @@ import '@vscode/codicons/dist/codicon.css'
 import '@vscode/codicons/dist/codicon.ttf'
 import 'tachyons/css/tachyons.css'
 import './index.css'
-import './syntaxHighlight.css'
 
 import { defaultInfoviewConfig, EditorApi, InfoviewApi } from '@leanprover/infoview-api'
 

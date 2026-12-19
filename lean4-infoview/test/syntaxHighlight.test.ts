@@ -219,16 +219,16 @@ describe('useSyntaxHighlighting', () => {
         const code = '([{}]) ) "(not)" \'(\' s!"hi {x + (1)}" -- (\n/- ( -/'
         await renderCode(code, 'dark')
         const entries = collectHighlights(document)
-        const brackets = entries.filter(e => e.name.startsWith('lean-syntax-bracket-'))
+        const brackets = entries.filter(e => e.style?.color.startsWith('var(--vscode-editorBracketHighlight-'))
 
-        expect(brackets.map(b => [b.text, b.name])).toEqual([
-            ['(', 'lean-syntax-bracket-1'],
-            ['[', 'lean-syntax-bracket-2'],
-            ['{', 'lean-syntax-bracket-3'],
-            ['}', 'lean-syntax-bracket-3'],
-            [']', 'lean-syntax-bracket-2'],
-            [')', 'lean-syntax-bracket-1'],
-            [')', 'lean-syntax-bracket-unexpected'],
+        expect(brackets.map(b => [b.text, b.style?.color])).toEqual([
+            ['(', expect.stringContaining('--vscode-editorBracketHighlight-foreground1')],
+            ['[', expect.stringContaining('--vscode-editorBracketHighlight-foreground2')],
+            ['{', expect.stringContaining('--vscode-editorBracketHighlight-foreground3')],
+            ['}', expect.stringContaining('--vscode-editorBracketHighlight-foreground3')],
+            [']', expect.stringContaining('--vscode-editorBracketHighlight-foreground2')],
+            [')', expect.stringContaining('--vscode-editorBracketHighlight-foreground1')],
+            [')', expect.stringContaining('--vscode-editorBracketHighlight-unexpectedBracket-foreground')],
         ])
     })
 
