@@ -502,29 +502,38 @@ function registerHighlights(spans: HighlightSpan[]): () => void {
     }
 }
 
-function getClipAndScrollAncestors(
+function getLayoutAncestors(
     root: HTMLElement,
     win: Window,
-): { clipAncestors: HTMLElement[]; scrollAncestors: HTMLElement[] } {
+): { clipAncestors: HTMLElement[]; resizeTargets: Set<HTMLElement> } {
     const clipAncestors: HTMLElement[] = []
-    const scrollAncestors: HTMLElement[] = []
+    const resizeTargets = new Set<HTMLElement>([root])
     const docEl = root.ownerDocument.documentElement
     const body = root.ownerDocument.body
     // Per CSS Overflow, `body`'s overflow propagates to the viewport when `<html>` has `overflow: visible`,
     // in which case `window` handles scrolling and `body` does not clip independently.
     const docStyle = win.getComputedStyle(docEl)
     const bodyPropagatesToViewport = docStyle.overflowX === 'visible' && docStyle.overflowY === 'visible'
-    for (let el = root.parentElement; el && el !== docEl; el = el.parentElement) {
-        if (el === body && bodyPropagatesToViewport) continue
+    for (
+        let child: HTMLElement = root, el = root.parentElement;
+        el && el !== docEl;
+        child = el, el = el.parentElement
+    ) {
+        if (el === body) {
+            // Observe `body` and its direct child containing `root` (e.g. `#react_root`) so layout
+            // shifts from siblings above `root` (such as collapsing a `<details>`) trigger an update.
+            resizeTargets.add(child)
+            resizeTargets.add(body)
+            if (bodyPropagatesToViewport) continue
+        }
         const oy = win.getComputedStyle(el).overflowY
-        if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
+        if (oy === 'auto' || oy === 'scroll' || oy === 'overlay' || oy === 'hidden' || oy === 'clip') {
             clipAncestors.push(el)
-            scrollAncestors.push(el)
-        } else if (oy === 'hidden' || oy === 'clip') {
-            clipAncestors.push(el)
+            resizeTargets.add(el)
+            resizeTargets.add(child)
         }
     }
-    return { clipAncestors, scrollAncestors }
+    return { clipAncestors, resizeTargets }
 }
 
 /** Computes the half-open slice `[startIdx, endIdx)` of `spans` that are visible in the viewport
@@ -607,7 +616,7 @@ function registerVisibleHighlights(root: HTMLElement, spans: HighlightSpan[]): (
     const win = root.ownerDocument.defaultView
     if (!win) return registerHighlights(spans)
 
-    const { clipAncestors, scrollAncestors } = getClipAndScrollAncestors(root, win)
+    const { clipAncestors, resizeTargets } = getLayoutAncestors(root, win)
     const cachedRanges: (StaticRange | undefined)[] = new Array(spans.length)
     let activeStart = 0
     let activeEnd = 0
@@ -665,41 +674,25 @@ function registerVisibleHighlights(root: HTMLElement, spans: HighlightSpan[]): (
         })
     }
 
-    win.addEventListener('scroll', scheduleUpdate, { passive: true })
+    // Capture-phase `scroll` on `window` catches both viewport scrolls and scrolls of nested
+    // scrollable ancestors (such as tooltips), since element `scroll` events do not bubble.
+    win.addEventListener('scroll', scheduleUpdate, { passive: true, capture: true })
     win.addEventListener('resize', scheduleUpdate, { passive: true })
-    for (const el of scrollAncestors) {
-        el.addEventListener('scroll', scheduleUpdate, { passive: true })
-    }
 
     let resizeObserver: ResizeObserver | undefined
     if (typeof ResizeObserver !== 'undefined') {
-        // Record initial sizes so the mandatory initial ResizeObserver callback
-        // does not schedule a redundant `update()` when nothing actually resized.
-        const initialSizes = new Map<Element, [number, number]>()
-        resizeObserver = new ResizeObserver(entries => {
-            let changed = false
-            for (const entry of entries) {
-                const baseline = initialSizes.get(entry.target)
-                if (baseline) {
-                    initialSizes.delete(entry.target)
-                    const r = entry.target.getBoundingClientRect()
-                    if (Math.abs(r.width - baseline[0]) < 0.5 && Math.abs(r.height - baseline[1]) < 0.5) {
-                        continue
-                    }
-                }
-                changed = true
-            }
-            if (changed) scheduleUpdate()
+        resizeObserver = new ResizeObserver(scheduleUpdate)
+        for (const el of resizeTargets) {
+            resizeObserver.observe(el)
+        }
+    }
+
+    let intersectionObserver: IntersectionObserver | undefined
+    if (typeof IntersectionObserver !== 'undefined') {
+        intersectionObserver = new IntersectionObserver(scheduleUpdate, {
+            rootMargin: `${VIEWPORT_OVERSCAN_PX}px 0px`,
         })
-        const observe = (el: Element): void => {
-            const r = el.getBoundingClientRect()
-            initialSizes.set(el, [r.width, r.height])
-            resizeObserver!.observe(el)
-        }
-        observe(root)
-        for (const el of clipAncestors) {
-            observe(el)
-        }
+        intersectionObserver.observe(root)
     }
 
     return () => {
@@ -707,12 +700,10 @@ function registerVisibleHighlights(root: HTMLElement, spans: HighlightSpan[]): (
             win.cancelAnimationFrame(rafId)
             rafId = undefined
         }
-        win.removeEventListener('scroll', scheduleUpdate)
+        win.removeEventListener('scroll', scheduleUpdate, { capture: true })
         win.removeEventListener('resize', scheduleUpdate)
-        for (const el of scrollAncestors) {
-            el.removeEventListener('scroll', scheduleUpdate)
-        }
         resizeObserver?.disconnect()
+        intersectionObserver?.disconnect()
         applySlice(0, 0)
     }
 }
