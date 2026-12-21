@@ -2209,7 +2209,7 @@
         "test:headless:network": "node ./scripts/headless.mjs npm run test:network"
     },
     "dependencies": {
-        "@leanprover/infoview": "~0.15.1",
+        "@leanprover/infoview": "~0.16.0",
         "@leanprover/infoview-api": "~0.15.0",
         "@leanprover/unicode-input": "~0.1.13",
         "@leanprover/unicode-input-component": "~0.2.4",
