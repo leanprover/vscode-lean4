@@ -10,7 +10,7 @@
         "watch": "tsc --watch",
         "build": "tsc --sourceMap false",
         "build:dev": "tsc",
-        "test": "tsc -p test/tsconfig.json"
+        "test": "node test/breaking.ts"
     },
     "main": "dist/index",
     "types": "dist/index",
