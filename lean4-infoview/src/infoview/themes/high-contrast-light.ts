@@ -4,6 +4,8 @@ const theme: ThemeRegistrationRaw = {
     name: 'high-contrast-light',
     displayName: 'Light High Contrast',
     type: 'light',
+    fg: '#292929',
+    bg: '#FFFFFF',
     settings: [
         {
             scope: ['meta.embedded', 'source.groovy.embedded', 'variable.legacy.builtin.python'],
