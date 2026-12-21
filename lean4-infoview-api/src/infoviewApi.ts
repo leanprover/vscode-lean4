@@ -1,3 +1,4 @@
+import type { ThemeRegistrationAny } from '@shikijs/types'
 import type {
     DocumentUri,
     InitializeResult,
@@ -26,6 +27,14 @@ export interface LeanServerCapabilities {
 export type ExpectedTypeVisibility = 'Expanded by default' | 'Collapsed by default' | 'Hidden'
 export type MessageOrder = 'Sort by proximity to text cursor' | 'Sort by message location'
 
+/** Syntax highlighting theme variants distinguished by VS Code.
+ * A default theme for each variant is bundled in `@leanprover/infoview`. */
+export type ColorThemeKind = 'light' | 'dark' | 'high-contrast' | 'high-contrast-light'
+
+/** Syntax highlighting theme for code appearing in the InfoView:
+ * either a bundled variant name or a Shiki theme registration object. */
+export type ColorTheme = ThemeRegistrationAny | ColorThemeKind
+
 export interface InfoviewConfig {
     allErrorsOnLine: boolean
     autoOpenShowsGoal: boolean
@@ -40,6 +49,8 @@ export interface InfoviewConfig {
     hideLetValues: boolean
     showTooltipOnHover: boolean
     messageOrder: MessageOrder
+    highlightSyntax: boolean
+    codeTheme: ColorTheme
 }
 
 /**
@@ -164,6 +175,8 @@ export const defaultInfoviewConfig: InfoviewConfig = {
     hideLetValues: false,
     showTooltipOnHover: true,
     messageOrder: 'Sort by proximity to text cursor',
+    highlightSyntax: true,
+    codeTheme: 'light',
 }
 
 export type InfoviewActionKind =

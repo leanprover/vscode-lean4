@@ -1,4 +1,6 @@
 import {
+    ColorTheme,
+    ColorThemeKind,
     InfoviewApi,
     InfoviewConfig,
     LeanFileProgressParams,
@@ -18,17 +20,20 @@ import {
     env,
     ExtensionContext,
     ExtensionMode,
+    extensions,
     Position,
     Range,
     Selection,
     TextEditor,
     TextEditorRevealType,
     Uri,
+    ColorThemeKind as VscodeColorThemeKind,
     WebviewPanel,
     window,
     workspace,
 } from 'vscode'
 import * as ls from 'vscode-languageserver-protocol'
+import { getUserTheme } from 'vscode-shiki-bridge'
 import {
     getEditorLineHeight,
     getInfoViewAllErrorsOnLine,
@@ -41,6 +46,7 @@ import {
     getInfoViewHideInstanceAssumptions,
     getInfoViewHideLetValues,
     getInfoViewHideTypeAssumptions,
+    getInfoViewHighlightSyntax,
     getInfoViewMessageOrder,
     getInfoViewReverseTacticState,
     getInfoViewShowGoalNames,
@@ -104,6 +110,8 @@ export class InfoProvider implements Disposable {
 
     private stylesheet: string = ''
     private autoOpened: boolean = false
+    private cachedCodeTheme?: { key: string; theme: ColorTheme }
+    private sendConfigSeq: number = 0
 
     // Subscriptions are counted and only disposed of when count becomes 0.
     private serverNotifSubscriptions: Map<string, [number, Disposable[]]> = new Map()
@@ -199,6 +207,9 @@ export class InfoProvider implements Disposable {
             await workspace
                 .getConfiguration('lean4.infoview')
                 .update('messageOrder', config.messageOrder, ConfigurationTarget.Global)
+            await workspace
+                .getConfiguration('lean4.infoview')
+                .update('highlightSyntax', config.highlightSyntax, ConfigurationTarget.Global)
         },
         startClientRequest: async (uri: string, method: string, params: any): Promise<number> => {
             const extUri = parseExtUri(uri)
@@ -457,6 +468,14 @@ export class InfoProvider implements Disposable {
                 // regression; changing the style needs a reload. :/
                 this.updateStylesheet()
                 await this.sendConfig()
+            }),
+            window.onDidChangeActiveColorTheme(() => {
+                this.cachedCodeTheme = undefined
+                void this.sendConfig()
+            }),
+            extensions.onDidChange(() => {
+                this.cachedCodeTheme = undefined
+                void this.sendConfig()
             }),
             lean.onDidChangeLeanDocument(() => this.sendPosition()),
             lean.registerLeanEditorCommand('lean4.displayGoal', leanEditor => this.openPreview(leanEditor)),
@@ -842,7 +861,52 @@ export class InfoProvider implements Disposable {
         }
     }
 
+    private async getCodeTheme(): Promise<ColorTheme> {
+        const themeName = workspace.getConfiguration('workbench').get<string>('colorTheme')
+        const themeKind = window.activeColorTheme.kind
+        const cacheKey = `${themeName ?? ''}:${themeKind}`
+        if (this.cachedCodeTheme?.key === cacheKey) {
+            return this.cachedCodeTheme.theme
+        }
+
+        const builtinThemeByKind: Record<VscodeColorThemeKind, ColorThemeKind> = {
+            [VscodeColorThemeKind.Light]: 'light',
+            [VscodeColorThemeKind.Dark]: 'dark',
+            [VscodeColorThemeKind.HighContrast]: 'high-contrast',
+            [VscodeColorThemeKind.HighContrastLight]: 'high-contrast-light',
+        }
+        const builtinTheme = builtinThemeByKind[themeKind]
+        let resolved: ColorTheme
+        try {
+            const [, [theme]] = await getUserTheme()
+            const rules = theme.settings ?? theme.tokenColors
+            if (Array.isArray(rules)) {
+                const fallbackType =
+                    themeKind === VscodeColorThemeKind.Light || themeKind === VscodeColorThemeKind.HighContrastLight
+                        ? 'light'
+                        : 'dark'
+                resolved = {
+                    name: theme.name,
+                    displayName: theme.displayName,
+                    type: theme.type ?? fallbackType,
+                    settings: rules,
+                    fg: theme.fg ?? theme.colors?.['editor.foreground'],
+                    bg: theme.bg ?? theme.colors?.['editor.background'],
+                }
+            } else {
+                resolved = builtinTheme
+            }
+        } catch {
+            resolved = builtinTheme
+        }
+        this.cachedCodeTheme = { key: cacheKey, theme: resolved }
+        return resolved
+    }
+
     private async sendConfig() {
+        const seq = ++this.sendConfigSeq
+        const codeTheme = await this.getCodeTheme()
+        if (seq !== this.sendConfigSeq) return
         await this.webviewPanel?.api.changedInfoviewConfig({
             allErrorsOnLine: getInfoViewAllErrorsOnLine(),
             autoOpenShowsGoal: getInfoViewAutoOpenShowsGoal(),
@@ -857,6 +921,8 @@ export class InfoProvider implements Disposable {
             hideLetValues: getInfoViewHideLetValues(),
             showTooltipOnHover: getInfoViewShowTooltipOnHover(),
             messageOrder: getInfoViewMessageOrder(),
+            highlightSyntax: getInfoViewHighlightSyntax(),
+            codeTheme,
         })
     }
 

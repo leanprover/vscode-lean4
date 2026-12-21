@@ -180,6 +180,16 @@ const getExtensionConfig = env => ({
     },
     resolve: {
         extensions: ['.tsx', '.ts', '.js'],
+        alias: {
+            // Work around vscode-shiki-bridge publishing `"development": "./src/index.ts"` in
+            // `exports` without shipping `src/`, and select its CJS entry so webpack's `vscode`
+            // external handles `require('vscode')` directly.
+            'vscode-shiki-bridge$': path.join(
+                path.dirname(require.resolve('vscode-shiki-bridge/package.json')),
+                'dist',
+                'index.cjs',
+            ),
+        },
     },
     devtool: env.production ? undefined : 'source-map',
     output: {
