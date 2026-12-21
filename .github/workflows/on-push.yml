@@ -11,6 +11,11 @@ on:
           - publish-packages
           - release
           - pre-release
+      commit:
+        description: 'Commit to release (SHA or tag). Leave empty to release the head of the selected branch. Only for release and pre-release.'
+        required: false
+        type: string
+        default: ''
   pull_request:
   push:
     branches: [master]
@@ -312,13 +317,30 @@ jobs:
     with:
       deploy: true
 
-  # `release` and `pre-release` can be dispatched from `master` for regular
-  # releases, or from a `patch-release/v<release>` branch to cut a patch on top
-  # of a previous release after master has already advanced. The version bump
-  # is the global max of all `v*` tags + 1, so patch releases automatically
-  # take the next patch number and subsequent master releases skip past it.
+  # The `release` and `pre-release` actions release the head of the branch that
+  # they are dispatched from: `master` for regular releases, or a
+  # `patch-release/v<release>` branch to cut a patch on top of a previous
+  # release after master has already advanced. The tagged release commit that
+  # updates the version goes onto that branch.
+  #
+  # With the `commit` input, they release that commit instead, for example an
+  # older commit of `master` or a pre-release that is promoted to a release.
+  # If the commit is not the head of the dispatched branch, the tagged release
+  # commit is on no branch.
+  #
+  # If the tagged release commit is not on `master`, `master` gets a separate
+  # "Release <version> of <commit>" commit that only updates the version, so
+  # that `package.json` on `master` always has the latest version. The commits
+  # and the tag are pushed atomically. The tag push runs this workflow as it is
+  # at the tagged commit.
+  #
+  # The version bump is the global max of all `v*` tags + 1, so patch releases
+  # and releases of older commits automatically take the next patch number and
+  # subsequent releases skip past it.
   release:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'release'
+    if: |
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.action == 'release' || inputs.action == 'pre-release')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -327,10 +349,22 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_TOKEN }}
 
+      - name: Select commit
+        id: target
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if ! target="$(git rev-parse --verify --quiet "${COMMIT:-$GITHUB_SHA}^{commit}")"; then
+            echo "'$COMMIT' is not a commit on a branch or tag of this repository." >&2
+            exit 1
+          fi
+          echo "Releasing $(git log -1 --format='%H %s' "$target")"
+          echo "sha=$target" >> "$GITHUB_OUTPUT"
+
       - name: Compute next version
         id: version
         run: |
-          last_tag="$(git tag --sort=-v:refname --list 'v*' --no-contains | head -1)"
+          last_tag="$(git tag --sort=-v:refname --list 'v*' | head -1)"
           echo "Last tag: $last_tag"
           last_version="${last_tag#v}"
           last_version="${last_version%-pre}"
@@ -339,50 +373,50 @@ jobs:
           echo "new_version=$new_version" >> "$GITHUB_OUTPUT"
 
       - name: Update version and create tag
+        id: tag
+        env:
+          ACTION: ${{ inputs.action }}
+          NEW_VERSION: ${{ steps.version.outputs.new_version }}
+          TARGET: ${{ steps.target.outputs.sha }}
         run: |
-          new_version="${{ steps.version.outputs.new_version }}"
-          sed -i 's/"version": ".*"/"version": "'$new_version'"/' vscode-lean4/package.json
+          if [ "$ACTION" = pre-release ]; then
+            tag="v$NEW_VERSION-pre"
+            suffix=" (pre-release)"
+          else
+            tag="v$NEW_VERSION"
+            suffix=""
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git commit -am "Release $new_version"
-          git tag -a "v$new_version" -m "vscode-lean4 $new_version"
+
+          # commit_version <base> <git commit options>
+          commit_version() {
+            git checkout --quiet --detach "$1"
+            shift
+            sed -i 's/"version": ".*"/"version": "'"$NEW_VERSION"'"/' vscode-lean4/package.json
+            git commit -a "$@"
+          }
+
+          commit_version "$TARGET" -m "Release $NEW_VERSION$suffix"
+          git tag -a "$tag" -m "vscode-lean4 $NEW_VERSION$suffix"
+          refs="refs/tags/$tag"
+
+          if [ "$GITHUB_REF_TYPE" = branch ] && [ "$TARGET" = "$GITHUB_SHA" ]; then
+            refs="$refs $(git rev-parse HEAD):$GITHUB_REF"
+          fi
+
+          if [ "$GITHUB_REF" != refs/heads/master ] || [ "$TARGET" != "$GITHUB_SHA" ]; then
+            commit_version refs/remotes/origin/master \
+              -m "Release $NEW_VERSION$suffix of $(git rev-parse --short=12 "$TARGET")" \
+              -m "The tag $tag is on a release commit on top of $TARGET. This commit only updates the version on master."
+            refs="$refs $(git rev-parse HEAD):refs/heads/master"
+          fi
+
+          echo "refs=$refs" >> "$GITHUB_OUTPUT"
 
       - name: Push
+        env:
+          REFS: ${{ steps.tag.outputs.refs }}
         run: |
-          git push
-          git push --tags
-
-  pre-release:
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'pre-release'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v2
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.RELEASE_TOKEN }}
-
-      - name: Compute next version
-        id: version
-        run: |
-          last_tag="$(git tag --sort=-v:refname --list 'v*' --no-contains | head -1)"
-          echo "Last tag: $last_tag"
-          last_version="${last_tag#v}"
-          last_version="${last_version%-pre}"
-          new_version="$(echo "$last_version" | awk -F. '{$NF=$NF+1; print}' OFS=.)"
-          echo "New version: $new_version"
-          echo "new_version=$new_version" >> "$GITHUB_OUTPUT"
-
-      - name: Update version and create tag
-        run: |
-          new_version="${{ steps.version.outputs.new_version }}"
-          sed -i 's/"version": ".*"/"version": "'$new_version'"/' vscode-lean4/package.json
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git commit -am "Release $new_version (pre-release)"
-          git tag -a "v$new_version-pre" -m "vscode-lean4 $new_version (pre-release)"
-
-      - name: Push
-        run: |
-          git push
-          git push --tags
+          read -ra refs <<< "$REFS"
+          git push --atomic origin "${refs[@]}"
