@@ -65,7 +65,7 @@ function findThemeScopeColor(theme: ThemeRegistrationRaw, targetScope: string): 
 
 function parseDynamicRules(doc: Document): Map<string, HighlightStyle> {
     const map = new Map<string, HighlightStyle>()
-    const re = /^:root::highlight\(([^)]+)\)$/
+    const re = /^(?::root)?::highlight\(([^)]+)\)$/
     for (const sheet of doc.adoptedStyleSheets) {
         for (const rule of Array.from(sheet.cssRules)) {
             if (!('selectorText' in rule) || !('style' in rule)) continue
