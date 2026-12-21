@@ -232,6 +232,25 @@ describe('useSyntaxHighlighting', () => {
         ])
     })
 
+    it('ignores empty or malformed foreground colors in custom themes', async () => {
+        const brokenTheme: ThemeRegistrationAny = {
+            name: 'broken-colors',
+            type: 'dark',
+            fg: '#eeeeee',
+            settings: [
+                { scope: 'keyword', settings: { foreground: '' } },
+                { scope: 'string', settings: { foreground: '} invalid {' } },
+                { scope: 'comment', settings: { foreground: '#44aa66' } },
+            ],
+        }
+
+        await renderCode('def x := "hi" -- ok', brokenTheme)
+        const entries = collectHighlights(document)
+        expect(entries.find(e => e.text === '-- ok')?.style?.color).toBe(hexToRgb('#44aa66'))
+        expect(entries.find(e => e.text === 'def')).toBeUndefined()
+        expect(entries.find(e => e.text === '"hi"')).toBeUndefined()
+    })
+
     it('cleans up highlights when disabled', async () => {
         await renderCode('def x := (1)', 'dark', true)
         expect(CSS.highlights.size).toBeGreaterThan(0)

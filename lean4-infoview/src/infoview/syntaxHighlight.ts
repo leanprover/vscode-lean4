@@ -189,8 +189,9 @@ class HighlightingState {
 
     /** Used to style CSS Custom Highlights with the loaded theme. */
     private readonly cssSheet: CSSStyleSheet
-    /** Maps each style string (e.g. `color:#ff7b72;`) to its unique CSS Custom Highlight name. */
-    private readonly cssRules = new Map<string, string>()
+    /** Maps each style string (e.g. `color:#ff7b72;`) to its unique CSS Custom Highlight name,
+     * or `null` if inserting the CSS rule failed (e.g. due to a malformed theme color). */
+    private readonly cssRules = new Map<string, string | null>()
 
     private loadedTheme: LoadedTheme | undefined
     private nextThemeSlot = 0
@@ -247,10 +248,10 @@ class HighlightingState {
 
     /** Return a CSS Custom Highlight name styled with `color` and supported `fontStyle` flags
      * (inserting a `:root::highlight(...)` rule into {@link cssSheet} if needed),
-     * or `undefined` if the token matches the theme's default foreground style. */
+     * or `undefined` if the token matches the theme's default foreground style or the style is invalid CSS. */
     resolveCssHighlight(color: string | undefined, fontStyle: FontStyle | undefined): string | undefined {
         const defaultFg = this.loadedTheme?.defaultFg
-        const hasCustomColor = color !== undefined && color.toLowerCase() !== defaultFg
+        const hasCustomColor = Boolean(color) && color!.toLowerCase() !== defaultFg
 
         // (`Italic` and `Bold` are not supported by the CSS Custom Highlight API.)
         const underline = hasFontStyleFlag(fontStyle, FontStyle.Underline)
@@ -263,17 +264,22 @@ class HighlightingState {
         else if (underline) cssBody += 'text-decoration:underline;'
         else if (strikethrough) cssBody += 'text-decoration:line-through;'
 
-        let name = this.cssRules.get(cssBody)
-        if (!name) {
-            const nextName = `${TOKEN_HIGHLIGHT_PREFIX}${this.cssRules.size}`
+        const cached = this.cssRules.get(cssBody)
+        if (cached !== undefined) return cached ?? undefined
+
+        const nextName = `${TOKEN_HIGHLIGHT_PREFIX}${this.cssRules.size}`
+        try {
             // Rules are only attached to `:root` (`<html>`).
             // This avoids potentially expensive CSS computations on child elements.
             // Children nevertheless inherit the styles, applying to `CSS.highlights` ranges.
             this.cssSheet.insertRule(`:root::highlight(${nextName}){${cssBody}}`, this.cssSheet.cssRules.length)
-            this.cssRules.set(cssBody, nextName)
-            name = nextName
+        } catch {
+            // Ignore malformed theme colors, swallowing the exception.
+            this.cssRules.set(cssBody, null)
+            return undefined
         }
-        return name
+        this.cssRules.set(cssBody, nextName)
+        return nextName
     }
 }
 
