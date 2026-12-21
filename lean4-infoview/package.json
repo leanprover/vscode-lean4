@@ -1,6 +1,6 @@
 {
     "name": "@leanprover/infoview",
-    "version": "0.15.0",
+    "version": "0.15.1",
     "description": "An interactive display for the Lean 4 theorem prover.",
     "repository": {
         "type": "git",
@@ -55,7 +55,7 @@
         "typescript": "^5.4.5"
     },
     "dependencies": {
-        "@leanprover/infoview-api": "~0.14.0",
+        "@leanprover/infoview-api": "~0.15.0",
         "@vscode-elements/react-elements": "^1.15.1",
         "@vscode/codicons": "^0.0.40",
         "es-module-lexer": "^1.5.4",
