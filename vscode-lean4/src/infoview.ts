@@ -869,18 +869,13 @@ export class InfoProvider implements Disposable {
             return this.cachedCodeTheme.theme
         }
 
-        const builtinTheme: ColorThemeKind = (() => {
-            switch (themeKind) {
-                case VscodeColorThemeKind.Light:
-                    return 'light'
-                case VscodeColorThemeKind.Dark:
-                    return 'dark'
-                case VscodeColorThemeKind.HighContrast:
-                    return 'high-contrast'
-                case VscodeColorThemeKind.HighContrastLight:
-                    return 'high-contrast-light'
-            }
-        })()
+        const builtinThemeByKind: Record<VscodeColorThemeKind, ColorThemeKind> = {
+            [VscodeColorThemeKind.Light]: 'light',
+            [VscodeColorThemeKind.Dark]: 'dark',
+            [VscodeColorThemeKind.HighContrast]: 'high-contrast',
+            [VscodeColorThemeKind.HighContrastLight]: 'high-contrast-light',
+        }
+        const builtinTheme = builtinThemeByKind[themeKind]
         let resolved: ColorTheme
         try {
             const [, [theme]] = await getUserTheme()
