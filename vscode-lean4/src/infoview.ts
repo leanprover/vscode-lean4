@@ -886,10 +886,14 @@ export class InfoProvider implements Disposable {
             const [, [theme]] = await getUserTheme()
             const rules = theme.settings ?? theme.tokenColors
             if (Array.isArray(rules)) {
+                const fallbackType =
+                    themeKind === VscodeColorThemeKind.Light || themeKind === VscodeColorThemeKind.HighContrastLight
+                        ? 'light'
+                        : 'dark'
                 resolved = {
                     name: theme.name,
                     displayName: theme.displayName,
-                    type: theme.type,
+                    type: theme.type ?? fallbackType,
                     settings: rules,
                     fg: theme.fg ?? theme.colors?.['editor.foreground'],
                     bg: theme.bg ?? theme.colors?.['editor.background'],
