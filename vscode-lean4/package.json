@@ -201,6 +201,11 @@
                     "default": "Sort by proximity to text cursor",
                     "markdownDescription": "Set the sort order of 'All Messages' in the InfoView."
                 },
+                "lean4.infoview.highlightSyntax": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Enable syntax highlighting of Lean code in the InfoView."
+                },
                 "lean4.showSetupWarnings": {
                     "type": "boolean",
                     "default": true,
@@ -2204,8 +2209,8 @@
         "test:headless:network": "node ./scripts/headless.mjs npm run test:network"
     },
     "dependencies": {
-        "@leanprover/infoview": "~0.15.0",
-        "@leanprover/infoview-api": "~0.14.0",
+        "@leanprover/infoview": "~0.16.0",
+        "@leanprover/infoview-api": "~0.15.0",
         "@leanprover/unicode-input": "~0.1.13",
         "@leanprover/unicode-input-component": "~0.2.4",
         "@vscode-elements/elements": "^1.7.1",
@@ -2214,6 +2219,7 @@
         "markdown-it-anchor": "^9.0.1",
         "semver": "^7.6.0",
         "vscode-languageclient": "12.0.0",
+        "vscode-shiki-bridge": "^0.5.2",
         "zod": "^3.22.4"
     },
     "devDependencies": {

@@ -1,7 +1,11 @@
 {
     "extends": "../tsconfig",
     "compilerOptions": {
-        "rootDir": "../",
+        "module": "esnext",
+        "moduleResolution": "bundler",
+        "allowImportingTsExtensions": true,
+        "composite": false,
+        "rootDir": "../../",
         "noEmit": true
     },
     "include": ["./**/*", "../src/**/*"]
