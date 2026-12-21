@@ -51,9 +51,6 @@ export class LeanClientProvider implements Disposable {
     private clientAddedEmitter = new EventEmitter<LeanClient>()
     clientAdded = this.clientAddedEmitter.event
 
-    private clientRemovedEmitter = new EventEmitter<LeanClient>()
-    clientRemoved = this.clientRemovedEmitter.event
-
     private clientStoppedEmitter = new EventEmitter<[LeanClient, boolean, ServerStoppedReason]>()
     clientStopped = this.clientStoppedEmitter.event
 
@@ -116,9 +113,7 @@ export class LeanClientProvider implements Disposable {
             displayNotification('Error', 'Cannot stop language server: No active client.')
             return
         }
-        if (client.isStarted()) {
-            await client.stop()
-        }
+        await client.stop()
     }
 
     private async restartActiveClient() {
@@ -247,13 +242,12 @@ export class LeanClientProvider implements Disposable {
             void this.offerRestartOfEnclosingClients(folderUri)
         }
 
-        client.serverFailed(err => {
-            this.clients.delete(key)
-            client.dispose()
-            displayNotification('Error', err)
-        })
-
-        client.stopped(reason => {
+        // A client whose server did not start stays in `clients`: the user can restart it.
+        client.onDidChangeState(state => {
+            if (state.kind !== 'Stopped' || state.error === undefined) {
+                return
+            }
+            const reason: ServerStoppedReason = { message: state.error, reason: '' }
             this.clientStoppedEmitter.fire([client, client === this.getActiveClient(), reason])
         })
 

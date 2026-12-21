@@ -129,6 +129,7 @@ The tests in `vscode-test-cli/`, `network/`, `wdio/` and `helpers/` run in VS Co
 | `client.openAndAwaitClient(uri, timeoutMs)` | Open a file and wait until its Lean client runs. |
 | `client.getClientProvider()` | Get the `LeanClientProvider` of the running extension. |
 | `client.clientForFolder(folder)` | Get the Lean client of a project folder. |
+| `client.killLanguageServers()` | End the processes of the Lean language servers without a shutdown, like a crash. Only on Linux and macOS. |
 | `lsp.waitForDiagnostics(uri, predicate, timeoutMs)` | Wait until the diagnostics match. Returns at once if the current diagnostics match. After an action, the predicate must match only the new state: a change does not show its cause (see `server-launch.test.ts`). |
 | `lsp.hasError`, `hasErrorIncluding(text)`, `hasInfoIncluding(text)` | Predicates for `waitForDiagnostics`. Prefer a predicate with the text of the message: then a diagnostic from another cause does not match. |
 | `elan.elan(args)`, `elanDefaultToolchain()`, `elanInstalledToolchains()`, `elanInstallToolchain(toolchain)`, `elanCachedResolution(toolchain)` | Run the `elan` CLI and read the elan state without the code of the extension. |

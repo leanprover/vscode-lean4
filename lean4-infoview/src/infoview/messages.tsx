@@ -1,6 +1,14 @@
 import * as React from 'react'
 import fastIsEqual from 'react-fast-compare'
-import { Diagnostic, DiagnosticSeverity, DocumentUri, Location, Position, Range } from 'vscode-languageserver-protocol'
+import {
+    Diagnostic,
+    DiagnosticSeverity,
+    DocumentUri,
+    Location,
+    MarkupContent,
+    Position,
+    Range,
+} from 'vscode-languageserver-protocol'
 
 import {
     HighlightedMsgEmbed,
@@ -376,7 +384,7 @@ export function AllMessages({ uri: uri0 }: { uri: DocumentUri }) {
                         console.log('getInteractiveDiagnostics error ', err)
                     }
                 }
-                const diags = diags0.map(d => ({ ...d, message: { text: d.message } }))
+                const diags = diags0.map(lspDiagToInteractive)
                 return { diags, tally: tallyOfDiags(diags) }
             }),
         [rs0, diags0],
@@ -537,7 +545,15 @@ function AllMessagesBody({ uri, messages, tally, setTally, sortOrder, pos }: All
     else return <MessagesList uri={uri} messages={msgs} sortOrder={sortOrder} pos={pos} />
 }
 
+/**
+ * The text of the message of an LSP diagnostic.
+ * Since LSP 3.18, the type of the message is `string | MarkupContent`.
+ */
+function diagnosticMessageText(message: string | MarkupContent): string {
+    return typeof message === 'string' ? message : message.value
+}
+
 /** Embeds a non-interactive diagnostic into the type `InteractiveDiagnostic`. */
 export function lspDiagToInteractive(diag: Diagnostic): InteractiveDiagnostic {
-    return { ...(diag as LeanDiagnostic), message: { text: diag.message } }
+    return { ...(diag as LeanDiagnostic), message: { text: diagnosticMessageText(diag.message) } }
 }
