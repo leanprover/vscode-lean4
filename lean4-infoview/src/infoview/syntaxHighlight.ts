@@ -31,6 +31,26 @@ function supportsRequiredApi(): boolean {
     )
 }
 
+/** Check whether the browser implements CSS Highlight Inheritance,
+ * i.e. whether rules attached to `:root::highlight(...)` are inherited by descendant elements.
+ * Firefox 162 and Safari 27.3 do not support this. */
+function supportsRootHighlightInheritance(): boolean {
+    if (typeof document === 'undefined' || !document.body || typeof getComputedStyle !== 'function') {
+        return false
+    }
+    const probeColor = getComputedStyle(document.body).color === 'rgb(1, 2, 3)' ? 'rgb(4, 5, 6)' : 'rgb(1, 2, 3)'
+    const sheet = new CSSStyleSheet()
+    try {
+        sheet.replaceSync(`:root::highlight(__lean-hi-probe){color:${probeColor};}`)
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+        return getComputedStyle(document.body, '::highlight(__lean-hi-probe)').color === probeColor
+    } catch {
+        return false
+    } finally {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet)
+    }
+}
+
 const BRACKET_CSS_VARS = [
     '--vscode-editorBracketHighlight-foreground1',
     '--vscode-editorBracketHighlight-foreground2',
@@ -137,6 +157,9 @@ class HighlightingState {
     /** Maps each style string (e.g. `color:#ff7b72;`) to its unique CSS Custom Highlight name,
      * or `null` if inserting the CSS rule failed (e.g. due to a malformed theme color). */
     private readonly cssRules = new Map<string, string | null>()
+    /** Selector prefix used when inserting `::highlight(...)` rules into {@link cssSheet}.
+     * `':root'` when CSS Highlight Inheritance is supported, `''` otherwise. */
+    private readonly highlightSelectorPrefix: ':root' | ''
 
     private loadedTheme: LoadedTheme | undefined
     private nextThemeSlot = 0
@@ -148,6 +171,7 @@ class HighlightingState {
             engine: createJavaScriptRegexEngine({ forgiving: true }),
         })
         this.cssSheet = new CSSStyleSheet()
+        this.highlightSelectorPrefix = supportsRootHighlightInheritance() ? ':root' : ''
     }
 
     /** Ensure `theme` is loaded into the highlighter and its stylesheet is active.
@@ -197,7 +221,7 @@ class HighlightingState {
     }
 
     /** Return a CSS Custom Highlight name styled with `color` and supported `fontStyle` flags
-     * (inserting a `:root::highlight(...)` rule into {@link cssSheet} if needed),
+     * (inserting a `::highlight(...)` rule into {@link cssSheet} if needed),
      * or `undefined` if the token matches the theme's default foreground style or the style is invalid CSS. */
     resolveCssHighlight(color: string | undefined, fontStyle: FontStyle | undefined): string | undefined {
         const defaultFg = this.loadedTheme?.defaultFg
@@ -219,10 +243,14 @@ class HighlightingState {
 
         const nextName = `${TOKEN_HIGHLIGHT_PREFIX}${this.cssRules.size}`
         try {
-            // Rules are only attached to `:root` (`<html>`).
-            // This avoids potentially expensive CSS computations on child elements.
-            // Children nevertheless inherit the styles, applying to `CSS.highlights` ranges.
-            this.cssSheet.insertRule(`:root::highlight(${nextName}){${cssBody}}`, this.cssSheet.cssRules.length)
+            // When CSS Highlight Inheritance is supported,
+            // attach rules to `:root` (the `<html>` element)
+            // to avoid potentially expensive CSS computations on child elements.
+            // Otherwise fall back to unqualified `::highlight(...)` rules.
+            this.cssSheet.insertRule(
+                `${this.highlightSelectorPrefix}::highlight(${nextName}){${cssBody}}`,
+                this.cssSheet.cssRules.length,
+            )
         } catch {
             // Ignore malformed theme colors, swallowing the exception.
             this.cssRules.set(cssBody, null)
