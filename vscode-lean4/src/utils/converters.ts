@@ -19,6 +19,7 @@ import { createConverter as createP2CConverter } from 'vscode-languageclient/$te
 import * as async from 'vscode-languageclient/$test/common/utils/async'
 import * as ls from 'vscode-languageserver-protocol'
 import { automaticallyBuildDependencies } from '../config'
+import { isLeanFoldingRangeKind, LeanFoldingRangeKind } from './foldingRanges'
 
 export enum LeanTag {
     UnsolvedGoals = 1,
@@ -39,6 +40,15 @@ export interface LeanPublishDiagnosticsParams {
 }
 
 export interface LeanPrepareModuleHierarchyParams {
+    textDocument: ls.TextDocumentIdentifier
+}
+
+/**
+ * The parameters of the `$/lean/extraFoldingRanges` request. The request returns folding ranges that can overlap
+ * the folding ranges of `textDocument/foldingRange`, with the same result type. A language server that supports it
+ * sets the capability `LeanServerCapabilities.extraFoldingRangeProvider` (Lean 4.39.0 or newer).
+ */
+export interface LeanExtraFoldingRangeParams {
     textDocument: ls.TextDocumentIdentifier
 }
 
@@ -69,12 +79,9 @@ export interface LeanModuleHierarchyImportedByParams {
     module: LeanModule
 }
 
-/** Lean-specific folding range kind for the values of declarations whose types are propositions. */
-export const proofFoldingRangeKind = 'proof'
-
 export interface LeanFoldingRange extends code.FoldingRange {
-    /** Whether the language server reported this folding range with kind `proofFoldingRangeKind`. */
-    isProof?: boolean
+    /** The Lean-specific kind that the language server reported for this folding range, if any. */
+    leanKind?: LeanFoldingRangeKind
 }
 
 interface SnippetTextEdit extends ls.TextEdit {
@@ -145,14 +152,16 @@ export function patchConverters(p2cConverter: Protocol2CodeConverter, c2pConvert
     c2pConverter.asDiagnostics = async (diags, token) => async.map(diags, d => c2pConverter.asDiagnostic(d), token)
     c2pConverter.asDiagnosticsSync = diags => diags.map(d => c2pConverter.asDiagnostic(d))
 
-    // `code.FoldingRangeKind` cannot represent the Lean-specific kind `proof`,
-    // so `asFoldingRange` sets the kind of proof folding ranges to `undefined`.
-    // We record the kind in `isProof` instead.
+    // `code.FoldingRangeKind` cannot represent the Lean-specific kinds,
+    // so `asFoldingRange` sets the kind of these folding ranges to `undefined`.
+    // We record the kind in `leanKind` instead.
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const oldP2cAsFoldingRange = p2cConverter.asFoldingRange
     p2cConverter.asFoldingRange = function (protRange: ls.FoldingRange): LeanFoldingRange {
         const range: LeanFoldingRange = oldP2cAsFoldingRange.apply(this, [protRange])
-        range.isProof = protRange.kind === proofFoldingRangeKind
+        if (isLeanFoldingRangeKind(protRange.kind)) {
+            range.leanKind = protRange.kind
+        }
         return range
     }
     p2cConverter.asFoldingRanges = async function (ranges, token) {

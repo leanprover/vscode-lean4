@@ -23,10 +23,12 @@ import {
     DidCloseTextDocumentParams,
     DocumentFilter,
     Executable,
+    FoldingRangeRequest,
     InitializeResult,
     LanguageClient,
     LanguageClientOptions,
     LSPErrorCodes,
+    Middleware,
     ResponseError,
     RevealOutputChannelOn,
     ServerCapabilities,
@@ -58,7 +60,6 @@ import { DiagnosticChangeEvent, LeanClientDiagnosticCollection } from './diagnos
 import { formatCommandExecutionOutput } from './utils/batch'
 import {
     c2pConverter,
-    LeanFoldingRange,
     LeanImport,
     LeanModule,
     LeanModuleHierarchyImportedByParams,
@@ -128,11 +129,11 @@ export type ModuleHierarchyImportedByResult =
 
 export type ServerProgress = Map<ExtUri, LeanFileProgressProcessingInfo[]>
 
-export interface FoldingRangesProvidedEvent {
-    document: TextDocument
-    /** `undefined` if the folding range request failed. */
-    ranges: LeanFoldingRange[] | undefined
-}
+/**
+ * A middleware of the language client library for folding range requests.
+ * Its last argument is the function of the library that sends the request to the language server.
+ */
+export type FoldingRangeMiddleware = NonNullable<Middleware['provideFoldingRanges']>
 
 // vscode-languageclient writes this message each time that the server stops normally (for example at a restart).
 const CLEAN_EXIT_NOISE = 'Server process exited successfully'
@@ -251,12 +252,7 @@ export class LeanClient implements Disposable {
     private didCloseEmitter = new EventEmitter<DidCloseTextDocumentParams>()
     didClose = this.didCloseEmitter.event
 
-    private didProvideFoldingRangesEmitter = new EventEmitter<FoldingRangesProvidedEvent>()
-    /**
-     * Fires when a folding range request for the current version of a document finishes,
-     * before VS Code receives the folding ranges.
-     */
-    didProvideFoldingRanges = this.didProvideFoldingRangesEmitter.event
+    private foldingRangeMiddleware: FoldingRangeMiddleware | undefined
 
     private customNotificationEmitter = new EventEmitter<{ method: string; params: any }>()
     /** Fires whenever a custom notification (i.e. one not defined in LSP) is received. */
@@ -925,6 +921,19 @@ export class LeanClient implements Disposable {
         )
     }
 
+    /**
+     * Sets the middleware for the folding range requests that the language client library sends for this client.
+     * The library stays the folding range provider of VS Code.
+     */
+    setFoldingRangeMiddleware(middleware: FoldingRangeMiddleware): void {
+        this.foldingRangeMiddleware = middleware
+    }
+
+    /** Makes VS Code request the folding ranges of `document` from the language client library again. */
+    refreshFoldingRanges(document: TextDocument): void {
+        this.client?.getFeature(FoldingRangeRequest.method).getProvider(document)?.onDidChangeFoldingRange.fire()
+    }
+
     // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
     sendRequest(method: string, params: any, token?: CancellationToken): Promise<any> {
         return this.client
@@ -1108,22 +1117,14 @@ export class LeanClient implements Disposable {
                     this.didCloseEmitter.fire(params)
                 },
 
-                provideFoldingRanges: async (document, context, token, next) => {
-                    if (this.isParamExcluded(c2pConverter.asTextDocumentIdentifier(document))) {
-                        return await next(document, context, token)
+                provideFoldingRanges: (document, context, token, next) => {
+                    if (
+                        this.foldingRangeMiddleware === undefined ||
+                        this.isParamExcluded(c2pConverter.asTextDocumentIdentifier(document))
+                    ) {
+                        return next(document, context, token)
                     }
-                    const version = document.version
-                    let ranges: LeanFoldingRange[] | null | undefined
-                    try {
-                        ranges = await next(document, context, token)
-                        return ranges
-                    } finally {
-                        // VS Code ignores the result of cancelled requests, for example when the document changes.
-                        // If the request fails, VS Code uses indentation-based folding ranges, so we report `undefined`.
-                        if (!token.isCancellationRequested && document.version === version) {
-                            this.didProvideFoldingRangesEmitter.fire({ document, ranges: ranges ?? undefined })
-                        }
-                    }
+                    return this.foldingRangeMiddleware(document, context, token, next)
                 },
 
                 provideRenameEdits: async (document, position, newName, token, next) => {
