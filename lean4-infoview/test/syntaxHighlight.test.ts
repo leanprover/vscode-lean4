@@ -228,7 +228,7 @@ describe('useSyntaxHighlighting', () => {
             ['}', expect.stringContaining('--vscode-editorBracketHighlight-foreground3')],
             [']', expect.stringContaining('--vscode-editorBracketHighlight-foreground2')],
             [')', expect.stringContaining('--vscode-editorBracketHighlight-foreground1')],
-            [')', expect.stringContaining('--vscode-editorBracketHighlight-unexpectedBracket-foreground')],
+            [')', expect.stringContaining('--vscode-editorBracketHighlight-unexpectedBracket\\.foreground')],
         ])
     })
 
