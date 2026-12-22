@@ -55,7 +55,7 @@ const BRACKET_CSS_VARS = [
     '--vscode-editorBracketHighlight-foreground1',
     '--vscode-editorBracketHighlight-foreground2',
     '--vscode-editorBracketHighlight-foreground3',
-    '--vscode-editorBracketHighlight-unexpectedBracket-foreground',
+    '--vscode-editorBracketHighlight-unexpectedBracket\\.foreground',
 ]
 
 /** Default VS Code `editorBracketHighlight.*` colors `[1, 2, 3, unexpected]` for each bundled theme variant. */
